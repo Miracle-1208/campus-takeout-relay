@@ -204,7 +204,8 @@
     const u = requireMe(); const t = task(id);
     const why = canAccept(t, u); if (why) fail(why);
     t.runnerId = u.id; t.acceptedAt = now(); t.deadline = now() + t.limitMin * 60000; t.status = 'accepted';
-    sysMsg(t.id, `${u.nickname} 接下了任务，需在 ${t.limitMin} 分钟内送达`);
+    t.chatId = uid('c');
+    sysMsg(t, `${u.nickname} 接下了任务，需在 ${t.limitMin} 分钟内送达`);
     save(); return t;
   }
 
@@ -232,7 +233,7 @@
     if (!photoDataUrl) fail('请先选择送达照片');
     t.photo = photoDataUrl; t.deliveredAt = now(); t.late = t.deliveredAt > t.deadline;
     t.status = 'delivered';
-    sysMsg(t.id, t.late ? '接单人已上传送达照片（已超时）' : '接单人已上传送达照片，请发布者确认收货');
+    sysMsg(t, t.late ? '接单人已上传送达照片（已超时）' : '接单人已上传送达照片，请发布者确认收货');
     // 两步悬赏：第一步送到楼下后，第二步开放接单
     if (t.step === 1) {
       const t2 = Object.values(db.tasks).find((x) => x.groupId === t.groupId && x.step === 2);
@@ -253,7 +254,7 @@
       const t2 = Object.values(db.tasks).find((x) => x.groupId === t.groupId && x.step === 2);
       if (t2 && t2.status === 'waiting') t2.status = 'open';
     }
-    sysMsg(t.id, back ? `已结算：接单人获得 ${toRunner} 积分，退还发布者 ${back} 积分` : `已确认收货，接单人获得 ${toRunner} 积分`);
+    sysMsg(t, back ? `已结算：接单人获得 ${toRunner} 积分，退还发布者 ${back} 积分` : `已确认收货，接单人获得 ${toRunner} 积分`);
   }
 
   function confirm(id) {
@@ -272,7 +273,7 @@
     if (!(amount >= 0 && amount <= t.reward)) fail(`协商积分需在 0–${t.reward} 之间`);
     t.negotiation = { by: u.id, amount, ts: now(), prev: t.status === 'negotiating' ? t.negotiation.prev : t.status };
     t.status = 'negotiating';
-    sysMsg(t.id, `${u.nickname} 提议：接单人获得 ${amount} 积分，其余 ${t.reward - amount} 积分退还发布者`);
+    sysMsg(t, `${u.nickname} 提议：接单人获得 ${amount} 积分，其余 ${t.reward - amount} 积分退还发布者`);
     save(); return t;
   }
 
@@ -281,7 +282,7 @@
     if (t.status !== 'negotiating') fail('没有待处理的协商提议');
     if (t.negotiation.by === u.id) fail('需要由对方同意你的提议');
     if (![t.publisherId, t.runnerId].includes(u.id)) fail('只有任务双方可以协商');
-    sysMsg(t.id, `${u.nickname} 同意了协商方案`);
+    sysMsg(t, `${u.nickname} 同意了协商方案`);
     settle(t, t.negotiation.amount); save(); return t;
   }
 
@@ -294,7 +295,7 @@
     if (!isRunner && !isPub) fail('无权操作');
     const runner = db.users[t.runnerId];
     addStrike(runner, C.TASK_TYPES[t.type].name);
-    sysMsg(t.id, `${isRunner ? '接单人放弃了任务' : '发布者判定任务未完成'}，接单人被扣 ${C.ABANDON_PENALTY} 积分，任务重新开放`);
+    sysMsg(t, `${isRunner ? '接单人放弃了任务' : '发布者判定任务未完成'}，接单人被扣 ${C.ABANDON_PENALTY} 积分，任务重新开放`);
     Object.assign(t, { runnerId: null, acceptedAt: null, deadline: null, status: 'open', negotiation: null });
     save(); return t;
   }
@@ -314,15 +315,32 @@
   }
 
   // ---------- 聊天 ----------
-  function sysMsg(taskId, text) { (db.messages[taskId] ||= []).push({ from: 'system', text, ts: now() }); }
+  function sysMsg(t, text) {
+    (db.messages[t.chatId || t.id] ||= []).push({ from: 'system', text, ts: now() });
+  }
   function chatOpen(t) { return t.runnerId && !['completed', 'cancelled', 'removed'].includes(t.status); }
-  function messages(taskId) { reload(); return db.messages[taskId] || []; }
+  function messages(taskId) {
+    const u = me();
+    const t = db.tasks[taskId];
+    if (!u || !t?.runnerId || ![t.publisherId, t.runnerId].includes(u.id)) return [];
+
+    const history = db.messages[t.chatId || t.id] || [];
+    if (t.chatId) return history;
+
+    // Older tasks shared one thread across assignments. Only show messages
+    // after the system message that marks the current assignment.
+    const start = history.findLastIndex((m) =>
+      m.from === 'system' && m.ts >= t.acceptedAt &&
+      m.text.endsWith(`接下了任务，需在 ${t.limitMin} 分钟内送达`)
+    );
+    return start < 0 ? [] : history.slice(start);
+  }
   function sendMessage(taskId, text) {
     const u = requireMe(); const t = task(taskId);
     if (![t.publisherId, t.runnerId].includes(u.id)) fail('只有任务双方可以聊天');
     if (!chatOpen(t)) fail('任务已结束，临时聊天已关闭');
     text = (text || '').trim(); if (!text) return;
-    (db.messages[taskId] ||= []).push({ from: u.id, text: text.slice(0, 500), ts: now() });
+    (db.messages[t.chatId || t.id] ||= []).push({ from: u.id, text: text.slice(0, 500), ts: now() });
     save();
   }
 

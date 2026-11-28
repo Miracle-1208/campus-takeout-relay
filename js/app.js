@@ -198,7 +198,7 @@
       <form data-form="propose" class="inline"><input name="amount" type="number" min="0" max="${t.reward}" value="${n ? n.amount : Math.floor(t.reward / 2)}" aria-label="接单人获得积分"><button class="btn ghost">${t.status === 'negotiating' ? '提出新方案' : '提出方案'}</button></form>
     </div>` : '';
 
-    const showChat = party && t.runnerId !== null || (party && S.messages(t.id).length);
+    const showChat = party && Boolean(t.runnerId);
     return `<section class="page detail">
       <a class="back" href="#/tasks">任务大厅</a>
       <div class="detail-head">
@@ -304,7 +304,7 @@
   let lastSig = '';
   function signature() {
     const [, page, id] = location.hash.split('/');
-    if (page === 'task') { const t = S.task(id); return t ? JSON.stringify([t.status, t.runnerId, t.negotiation, t.photo ? 1 : 0]) : 'none'; }
+    if (page === 'task') { const t = S.task(id); return t ? JSON.stringify([t.status, t.runnerId, t.chatId, t.negotiation, t.photo ? 1 : 0]) : 'none'; }
     if (page === 'tasks' || page === 'mine') return JSON.stringify(S.listTasks().map((t) => [t.id, t.status]));
     return '';
   }
