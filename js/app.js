@@ -367,7 +367,10 @@
         c.getContext('2d').drawImage(img, 0, 0, c.width, c.height); URL.revokeObjectURL(url);
         resolve(c.toDataURL('image/jpeg', 0.72));
       };
-      img.onerror = () => reject(new Error('图片读取失败，换一张试试'));
+      img.onerror = () => {
+        URL.revokeObjectURL(url);
+        reject(new Error('图片读取失败，换一张试试'));
+      };
       img.src = url;
     });
   }
@@ -399,8 +402,16 @@
       const t = S.publish(data); toast('已发布悬赏'); go('#/task/' + t.id);
     },
     deliver: async (f) => {
+      const id = taskId();
+      const task = S.task(id);
+      const runnerId = S.me()?.id;
       const url = await compressImage(f.photo.files[0]);
-      S.deliver(taskId(), url); toast('已标记送达，等待发布者确认'); render();
+      const current = S.task(id);
+      if (!f.isConnected || taskId() !== id || !current || current.acceptedAt !== task?.acceptedAt ||
+          current.runnerId !== runnerId || S.me()?.id !== runnerId) {
+        throw new Error('任务或接单人已变更，请重新选择送达照片');
+      }
+      S.deliver(id, url); toast('已标记送达，等待发布者确认'); render();
     },
     propose: (f) => { S.propose(taskId(), f.amount.value); toast('方案已发送给对方'); render(); },
     chat: (f) => { S.sendMessage(taskId(), f.text.value); f.text.value = ''; lastChatLen = -1; refreshChat(); },
