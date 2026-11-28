@@ -209,7 +209,9 @@
   }
 
   function cancel(id) {
-    const u = requireMe(); const t = task(id);
+    const u = requireMe();
+    refreshStatuses();
+    const t = db.tasks[id];
     if (t.publisherId !== u.id) fail('只有发布者可以撤回');
     if (!['open', 'waiting'].includes(t.status)) fail('已有人接单，无法撤回');
     const amt = t.reward; refund(u, amt, t.paid);
