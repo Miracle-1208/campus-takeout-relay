@@ -67,7 +67,7 @@
     switchTo: blocked, seedDemo: blocked, resetAll: blocked,
   };
   for (const action of ["updateProfile", "recharge", "withdraw", "refundTopup", "publish", "accept",
-    "pickup", "startDelivery", "notifyArrival", "arrive", "deliver", "confirm", "cancel", "abandon",
+    "pickup", "startDelivery", "notifyArrival", "arrive", "deliver", "confirm", "cancel", "downstairs", "abandon",
     "increaseBudget", "propose", "acceptProposal", "resumeNegotiation", "dispute", "report", "appeal",
     "resolveCase", "review", "sendMessage", "readNotices"])
     S[action] = (...args) => mutate(action, args);

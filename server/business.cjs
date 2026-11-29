@@ -7,7 +7,7 @@ const actions = {
   updateProfile: ["object"], recharge: ["number"], withdraw: ["number"], refundTopup: ["number"],
   publish: ["object"], accept: ["string"], pickup: ["string", "object"],
   startDelivery: ["string"], notifyArrival: ["string"], arrive: ["string"],
-  deliver: ["string", "object", "boolean?"], confirm: ["string"], cancel: ["string"],
+  deliver: ["string", "object", "boolean?"], confirm: ["string"], cancel: ["string"], downstairs: ["string"],
   abandon: ["string"], increaseBudget: ["string", "number"], propose: ["string", "number", "number"],
   acceptProposal: ["string"], resumeNegotiation: ["string"], dispute: ["string", "object"],
   report: ["string", "string"], appeal: ["string"], resolveCase: ["string", "object"],

@@ -241,6 +241,8 @@
       (u.building !== t.building || u.floor !== t.floor || !u.accessConfirmed)
     )
       return "送到门口限同楼同层且确认符合门禁要求的同学";
+    if (C.TASK_TYPES[t.type].sameFloor && t.accessGender && t.accessGender !== u.gender)
+      return "35楼上楼配送需符合性别区域要求";
     if (activeCount(u.id) >= C.MAX_ACTIVE_TASKS)
       return `每人同时最多接 ${C.MAX_ACTIVE_TASKS} 单（包括已预约的接力段）`;
     if (otherLeg(t)?.runnerId === u.id)
@@ -263,6 +265,7 @@
       !listing &&
       !t.purged &&
       (isPub || isAdmin || (live(t) && (isRunner || isRecipient || isHandoff)));
+    delete v.accessGender;
     v.private = {};
     v.photos = {};
     if (access) {
@@ -419,6 +422,8 @@
       u.nickname = clean(f.nickname, 16) || u.email.split("@")[0];
       u.building = f.building;
       u.floor = floor;
+      if (u.building === "35楼" && !["男", "女"].includes(f.gender)) fail("请填写35楼门禁匹配所需的性别");
+      u.gender = u.building === "35楼" ? f.gender : "";
       u.accessConfirmed = yes(f.accessConfirmed);
       return u;
     });
@@ -458,11 +463,12 @@
     if (!u.building || !u.floor) fail("请先填写宿舍楼和楼层");
     const relay = f.mode === "twostep",
       type = relay ? 2 : integer(f.type, 1, 3, "配送类型");
+    if (u.building === "35楼" && (relay || type !== 2) && !u.gender) fail("请先在个人资料补充35楼门禁匹配信息");
     const service = f.service || "takeout";
     if (!Object.hasOwn(C.SERVICES, service)) fail("请选择服务类型");
     if (type === 3 && service !== "takeout") fail("楼内帮送请选择外卖帮取");
     const limitMin = integer(f.limitMin, 5, 180, "配送时限"),
-      waitMin = integer(f.waitMin || C.DEFAULT_WAIT_MIN, 3, 5, "到达等待时间");
+      waitMin = integer(f.waitMin ?? 0, 0, 5, "到达等待时间");
     const room = clean(f.room, 12);
     if ((type !== 2 || relay) && !room)
       fail("送到门口需填写房号（仅相关人员可见）");
@@ -477,9 +483,9 @@
       service === "takeout" &&
       type !== 3 &&
       !original &&
-      !(clean(f.locker, 60) && merchant)
+      !clean(f.locker, 60) && !clean(f.credential, 100)
     )
-      fail("请上传原送达照片，或补全柜号、商家和袋数");
+      fail("请填写取餐凭证、柜号，或上传送达照片");
     if (service !== "takeout" && !merchant) fail("请填写食堂窗口及餐品");
     const phoneTail = clean(f.phoneTail, 20),
       phoneFull = clean(f.phoneFull, 20);
@@ -546,6 +552,7 @@
         recipientId,
         building: u.building,
         floor: u.floor,
+        accessGender: u.building === "35楼" ? u.gender : "",
         pickup: spec.step === 2 ? handoffPlace : pickup,
         merchant,
         bags,
@@ -593,12 +600,28 @@
       );
       made.push(t);
     }
+    u.publishDefaults = { building: u.building, floor: u.floor, pickup: type === 3 ? u.publishDefaults?.pickup : pickup,
+      room, limitMin, waitMin, handoff, waitAgreement: made[0].waitAgreement };
     return made[0];
   }
   function publish(f) {
     return change(() => projection(makeTask(auth("publish"), f), current()));
   }
 
+  function downstairs(id) {
+    return change(() => {
+      const t = get(id);
+      if (auth().id !== t.publisherId || t.step || t.type !== 1 || t.status !== "open")
+        fail("仅发布者可将待接的单段上楼订单改送楼下");
+      t.type = 2;
+      t.private.room = "";
+      t.handoff = "in_person";
+      t.storageAllowed = false;
+      t.storageLocation = "";
+      t.recipientId = null;
+      event(t, "发布者改为送到楼下，当面领取", t.publisherId);
+    });
+  }
   function accept(id) {
     return change(() => {
       const u = auth("accept"),
@@ -1217,7 +1240,7 @@
     arrive,
     deliver,
     confirm,
-    cancel,
+    cancel, downstairs,
     abandon,
     increaseBudget,
     propose,
