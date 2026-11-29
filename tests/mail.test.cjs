@@ -77,8 +77,7 @@ test("验证码邮件通过 Nodemailer 编码，固定发件人；测试邮件�
   assert.equal(messages[0].from.address, sender);
   assert.equal(messages[0].to[0].address, recipient);
   assert.deepEqual(messages[0].envelope, { from: sender, to: [recipient] });
-  assert.match(messages[0].text, /123456/);
-  assert.match(messages[0].text, /10 分钟/);
+  assert.match(messages[0].text, /123456\n────────\n\n10 分钟/);
   assert.ok(!JSON.stringify(messages).includes(config.qqAuthCode));
   await client.sendTest();
   assert.deepEqual(messages[1].envelope.to, [sender]);
