@@ -2,7 +2,7 @@
 
 [打开懒了蛙正式站](https://lazyfrog.cn/)
 
-`production` 分支收录正式站的前端和 Node.js 后端。当前发布版本为 `20261129T024400Z`，各部署文件的 SHA-256 见 [发布清单](release-manifest.json)。
+`production` 分支收录正式站的前端和 Node.js 后端。当前发布版本为 `20261129T233632Z`，各部署文件的 SHA-256 见 [发布清单](release-manifest.json)。
 
 ## 本地运行
 

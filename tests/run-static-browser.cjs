@@ -4,14 +4,14 @@ const fs = require("node:fs/promises");
 const path = require("node:path");
 const { spawn } = require("node:child_process");
 const root = path.join(__dirname, "..");
-const allowed = new Set(["/index.html", "/css/style.css",
+const allowed = new Set(["/index.html", "/css/style.css", "/css/sketch.css", "/assets/fonts/lanlewa-hand.woff2",
   ...["config", "runtime-config", "store", "remote-store", "media", "auth", "app"].map((file) => "/js/" + file + ".js")]);
 const server = http.createServer(async (req, res) => {
   const name = new URL(req.url, "http://127.0.0.1").pathname;
   const file = name === "/" ? "/index.html" : name;
   if (!allowed.has(file)) { res.writeHead(404); res.end(); return; }
   try {
-    res.setHeader("Content-Type", file.endsWith(".html") ? "text/html; charset=utf-8" : file.endsWith(".css") ? "text/css" : "text/javascript");
+    res.setHeader("Content-Type", file.endsWith(".html") ? "text/html; charset=utf-8" : file.endsWith(".css") ? "text/css" : file.endsWith(".woff2") ? "font/woff2" : "text/javascript");
     res.end(await fs.readFile(path.join(root, file)));
   } catch { res.writeHead(500); res.end(); }
 });
