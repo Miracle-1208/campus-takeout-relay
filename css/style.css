@@ -1776,3 +1776,82 @@ dd {
     padding: 16px;
   }
 }
+
+/* 校园取餐台：纸袋插画和三个服务色贯穿首页与发布页。 */
+.home-page { background: #f7f6ef; --accent: #246341; --accent-soft: #e9f1df; }
+.home-page .topbar { background: #fffef9; border-color: #dedfd2; }
+.campus-home { width: min(1120px, calc(100% - 48px)); }
+.home-intro {
+  position: relative; isolation: isolate; overflow: hidden;
+  display: flex; align-items: center; min-height: 208px;
+  margin: 26px 0; padding: 28px clamp(24px, 5vw, 66px);
+  background: #dfeaaf; border-radius: 18px; color: #203d29;
+}
+.home-intro h1 { position: relative; z-index: 1; font-size: clamp(32px, 4vw, 54px); line-height: 1.12; }
+.home-intro h1 span { display: block; margin-top: 5px; color: #276541; }
+.lunch-art {
+  position: absolute; inset: 0 0 0 auto; width: 45%; pointer-events: none;
+  background: repeating-conic-gradient(#c4d795 0% 25%, transparent 0% 50%) 50% 50% / 44px 44px;
+  clip-path: polygon(13% 0,100% 0,100% 100%,0 100%);
+}
+.paper-bag, .bag-handle { position: absolute; left: 45%; transform: rotate(9deg); }
+.paper-bag {
+  top: 34%; width: 110px; height: 105px; background: #ffcd77;
+  border-right: 17px solid #df9642; border-bottom: 8px solid #e9ae58;
+  border-radius: 3px 3px 9px 6px; box-shadow: 7px 8px 0 #65874040;
+}
+.bag-handle { top: calc(34% - 30px); margin-left: 22px; width: 59px; height: 50px; border: 6px solid #8c5e32; border-radius: 28px 28px 0 0; }
+.frog-sticker {
+  position: absolute; top: 30%; left: 16%; padding: 5px 10px;
+  background: #245c3b; color: #fff9da; border-radius: 50%; font: 700 17px/1.6 var(--font);
+  transform: rotate(-16deg); white-space: nowrap;
+}
+.service-section { grid-template-columns: 1fr; align-content: start; gap: 9px; padding: 0; border: 0; background: none; }
+.service-entry, .service-entry + .service-entry {
+  min-width: 0; padding: 16px 18px; gap: 12px; border: 0; border-radius: 12px;
+  background: #fff0d5; color: #75471b;
+}
+.service-entry:nth-child(2) { background: #e5efe1; color: #305d43; }
+.service-entry:nth-child(3) { background: #e6edf4; color: #355872; }
+.service-icon { width: 44px; height: 44px; color: inherit; }
+.service-icon svg { width: 36px; height: 36px; }
+.service-copy p, .service-go { color: inherit; }
+.service-copy p { white-space: normal; }
+.home-orders { margin-top: 26px; min-width: 0; }
+.home-orders-heading h2 { color: #263d2c; }
+.home-tabs { gap: 5px; justify-content: flex-start; }
+.home-tabs button { border: 0; border-radius: 20px; padding: 6px 14px; color: #535b50; }
+.home-tabs button.selected { background: #275b3b; color: white; border: 0; }
+.home-task-list { border: 1px solid #dce0d4; border-radius: 14px; }
+.home-task { padding: 19px 18px; gap: 12px; }
+.home-task-icon { color: #427655; background: #edf3e8; }
+.home-task-reward { color: #a34020; }
+.home-page a:focus-visible, .home-tabs button:focus-visible { outline: 3px solid #36724e; outline-offset: -3px; }
+.publish-page h2, .publish-page h3 { color: #284e35; }
+.publish-page .form > h3 { border-left: 4px solid #9ac276; padding-left: 10px; }
+.publish-page .sum { background: #eef4e6; border-radius: 10px; padding: 14px; }
+.publish-page .btn { background: #275b3b; border-color: #275b3b; }
+@media (min-width: 861px) {
+  .campus-home { display: grid; grid-template-columns: minmax(270px, 1fr) minmax(0, 2fr); gap: 0 28px; align-items: start; }
+  .home-intro, .home-footer { grid-column: 1 / -1; }
+  .service-section { grid-column: 1; grid-row: 2; }
+  .home-orders { grid-column: 2; grid-row: 2 / span 2; margin: 0; }
+  .home-progress { grid-column: 1; grid-row: 3; }
+}
+@media (max-width: 860px) {
+  .service-section { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .service-entry, .service-entry + .service-entry { flex-direction: column; align-items: start; padding: 12px; gap: 6px; }
+  .service-go { display: none; }
+}
+@media (max-width: 640px) {
+  .campus-home { width: calc(100% - 28px); }
+  .home-intro { margin: 14px 0; min-height: 142px; padding: 20px; }
+  .lunch-art { width: 43%; }
+  .paper-bag, .bag-handle { left: 25%; scale: .76; transform-origin: top left; }
+  .bag-handle { top: calc(34% - 23px); margin-left: 17px; }
+  .service-section { gap: 6px; }
+  .service-copy h2 { font-size: 16px; }
+  .service-copy p { font-size: 11px; line-height: 1.45; }
+  .home-tabs button { padding-inline: 10px; }
+  .home-task { padding: 14px 10px; }
+}

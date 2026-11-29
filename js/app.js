@@ -130,7 +130,7 @@
       ? all.filter((t) => t.isParty && !ended(t) && t.status !== "open").length
       : 0;
     return `<section class="campus-home">
-      <div class="home-intro"><h1>外卖到了，<span>找人帮取。</span></h1></div>
+      <div class="home-intro"><h1>外卖到了，<span>找人帮取。</span></h1><div class="lunch-art" aria-hidden="true"><i class="bag-handle"></i><i class="paper-bag"><b class="frog-sticker">懒了蛙</b></i></div></div>
       <section class="service-section" aria-label="发布帮取任务">
         ${[
           ["takeout", "外卖帮取", "校门、外卖柜 → 宿舍", "帮我取外卖"],
