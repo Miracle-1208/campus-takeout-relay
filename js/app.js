@@ -415,7 +415,7 @@
       .join("")}</section>`;
   };
   function caseSummary(c) {
-    return `<div class="case-item"><div class="facts"><b>${{ order: "订单异常", report: "投诉举报", appeal: "账号申诉" }[c.type]}</b><span class="tag">${c.status === "open" ? "待审核" : "已处理"}</span>${c.taskId ? `<a href="#/task/${c.taskId}">查看订单</a>` : ""}</div><p>${esc(c.detail)}</p>${c.resolution ? `<p class="review-result">处理结果：${esc(c.resolution)}</p>` : ""}<small class="muted">${fmt(c.createdAt)}</small></div>`;
+    return `<div class="case-item"><div class="facts"><b>${{ order: "订单异常", report: "投诉举报", appeal: "账号申诉" }[c.type]}</b><span class="tag">${c.status === "open" ? "待审核" : "已处理"}</span>${c.taskId ? `<a href="#/task/${c.taskId}">查看订单</a>` : ""}</div>${c.subjectName && c.type !== "order" ? `<p>${c.type === "report" ? "被举报账号" : "申诉账号"}：${esc(c.subjectName)}（${esc(c.targetId || c.userId)}）</p>` : ""}${c.restrictionReason ? `<p>申诉时的限制原因：${esc(c.restrictionReason)}</p>` : ""}<p>${esc(c.detail)}</p>${c.resolution ? `<p class="review-result">处理结果：${esc(c.resolution)}</p>` : ""}<small class="muted">提交于 ${fmt(c.createdAt)}${c.resolvedAt ? ` · ${fmt(c.resolvedAt)} 已处理${c.reviewerName ? " · " + esc(c.reviewerName) : ""}` : ""}</small></div>`;
   }
   pages.notifications = () =>
     `<section class="page narrow"><div class="head"><h2>订单消息</h2>${button("read-notices", "全部已读", true)}</div><div class="notice-list">${
@@ -442,7 +442,7 @@
     }</div><h3 class="sub">异常、投诉与申诉记录</h3><div class="panel">${S.cases().map(caseSummary).join("") || '<p class="muted">暂无记录</p>'}</div><div class="demo"><h3>${A.real ? "数据与账户" : "演示工具"}</h3><p class="note">${A.real ? "资料、订单、消息与流水保存在服务器，换设备登录仍可查看。订单动态会自动更新，清除浏览器数据不会删除服务器记录。" : "静态演示数据存在当前浏览器，两个标签页可切换身份体验流程。"}</p><div class="row">${!A.real ? button("seed", "加载演示任务与审核员", true) : ""}${button("export", "导出我的记录", true)}${button("logout", "退出登录", true)}${!A.real ? button("reset", "清空新版演示数据", true) : ""}</div>${others.length ? `<label>切换演示身份<select data-switch><option value="">选择账号</option>${others.map((x) => `<option value="${x.id}">${esc(x.nickname)} · ${esc(x.building)} ${x.floor} 层${x.role === "admin" ? "（审核员）" : ""}</option>`).join("")}</select></label>` : ""}${u.role === "admin" ? '<a class="btn" href="#/admin">进入试点管理</a>' : ""}</div></div></section>`;
   };
   function adminCase(c) {
-    if (c.status !== "open")
+    if (c.status !== "open" || (c.type !== "order" && [c.userId, c.targetId].includes(S.me().id)))
       return `<div class="panel">${caseSummary(c)}</div>`;
     const t = c.taskId ? S.task(c.taskId) : null;
     const actions =

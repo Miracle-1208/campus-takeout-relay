@@ -940,6 +940,7 @@
       const c = {
         id: uid("c"),
         type: "appeal",
+        restrictionReason: u.banned || u.restrictedUntil > now() ? u.banReason : "",
         userId: u.id,
         detail: clean(detail, 800),
         status: "open",
@@ -969,6 +970,7 @@
       const a = admin(),
         c = db.cases[id];
       if (!c || c.status !== "open") fail("审核记录不存在或已处理");
+      if (c.type !== "order" && [c.userId, c.targetId].includes(a.id)) fail("请由其他审核员处理本人相关案件");
       const resolution = clean(f.resolution, 800);
       if (!resolution) fail("请记录核实依据和处理说明");
       c.resolution = resolution;
@@ -1008,6 +1010,10 @@
           const target = db.users[c.targetId];
           target.banned = true;
           target.banReason = resolution;
+          db.notices.unshift({
+            id: uid("n"), userId: target.id, taskId: null, ts: now(), read: false,
+            text: "账号已限制：" + resolution + "。如有异议，请到个人页提交申诉。",
+          });
           const t = get(c.taskId),
             legs = t.groupId ? [t, otherLeg(t)] : [t];
           if (c.targetId === t.publisherId && legs.every(notStarted))
@@ -1277,6 +1283,11 @@
         .map((c) => {
           const item = copy(c),
             t = c.taskId ? get(c.taskId) : null;
+          if (u.role === "admin") {
+            const subject = db.users[c.targetId || c.userId];
+            item.subjectName = subject?.nickname;
+            item.reviewerName = db.users[c.reviewerId]?.nickname;
+          }
           if (t && !live(t) && u.role !== "admin" && u.id !== t.publisherId) {
             item.evidence = null;
             item.detail = "订单已结束，私人证据查看权限已关闭";

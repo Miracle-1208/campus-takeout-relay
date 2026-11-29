@@ -513,8 +513,13 @@ test("三位用户举报不会自动封禁；审核限制与申诉解除可追�
   S.switchTo(pub);
   assert.equal(S.me().banned, true);
   assert.throws(() => S.publish(form()), /账号暂不能/);
+  assert.ok(S.notices().some(n => n.text.includes("已核实违规内容") && n.text.includes("申诉")));
   const appeal = S.appeal("补充说明，请求复核");
+  assert.equal(appeal.restrictionReason, "已核实违规内容");
   S.switchTo(admin);
+  const own = S.appeal("请求其他审核员复核");
+  assert.throws(() => S.resolveCase(own.id, { action: "restore", resolution: "自行解封" }), /其他审核员/);
+  assert.equal(S.cases().find(c => c.id === report.id).reviewerName, S.me().nickname);
   S.resolveCase(appeal.id, {
     action: "restore",
     resolution: "复核成立，解除限制",
