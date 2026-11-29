@@ -766,3 +766,19 @@ test("不能通过新接单覆盖另一段的争议状态，未交接第二段�
   assert.throws(() => S.pickup(first.id, checked), /关联接力段/);
   assertLedger(e);
 });
+
+test("同一门牌跨发布人限四单，楼下和其他门牌不占名额", () => {
+  const { S, pub, upstairs } = setup();
+  S.updateProfile({ building: "45甲楼", floor: 3, room: "312", accessConfirmed: true });
+  assert.equal(S.me().room, "312");
+  const first = S.publish(form({ type: 1 }));
+  for (let i = 0; i < 3; i++) S.publish(form({ type: 3 }));
+  S.switchTo(upstairs);
+  assert.throws(() => S.publish(form({ mode: "twostep" })), /最多同时有四个/);
+  S.recharge(10);
+  S.publish(form());
+  S.publish(form({ type: 1, room: "313" }));
+  S.switchTo(pub);
+  S.cancel(first.id);
+  S.publish(form({ type: 1 }));
+});

@@ -419,6 +419,7 @@
       u.nickname = clean(f.nickname, 16) || u.email.split("@")[0];
       u.building = f.building;
       u.floor = floor;
+      if (f.room !== undefined) u.room = clean(f.room, 12);
       u.accessConfirmed = yes(f.accessConfirmed);
       return u;
     });
@@ -466,6 +467,12 @@
     const room = clean(f.room, 12);
     if ((type !== 2 || relay) && !room)
       fail("送到门口需填写房号（仅相关人员可见）");
+    if (type !== 2 || relay) {
+      const sameRoom = Object.values(db.tasks).filter(t => t.type !== 2 && !t.closedAt &&
+        !t.photos.delivery && !t.photos.storage && t.building === u.building && t.floor === u.floor &&
+        t.private.room.normalize("NFKC").toUpperCase() === room.normalize("NFKC").toUpperCase());
+      if (sameRoom.length >= 4) fail("同一宿舍最多同时有四个未送达的门口订单");
+    }
     const pickup = type === 3 ? `${u.building}楼下` : clean(f.pickup, 80);
     if (!pickup) fail("请填写取餐位置");
     const merchant = clean(f.merchant, 60),
