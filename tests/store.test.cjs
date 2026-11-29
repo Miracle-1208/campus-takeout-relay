@@ -113,7 +113,7 @@ function assertLedger(e) {
     }
   for (const t of Object.values(d.tasks))
     for (const p of Object.values(t.escrow))
-      assert.ok(p.topup >= 0 && p.earnings >= 0);
+      assert.ok(p.topup >= 0 && p.earnings >= 0 && (p.bonus ?? 0) >= 0);
   const liquid = Object.values(d.users).reduce(
     (s, u) => s + u.topup + u.earnings,
     0,
@@ -131,11 +131,11 @@ function assertLedger(e) {
   assert.equal(
     liquid + locked,
     external,
-    "付费测试积分总量应守恒，赠分不得流入报酬",
+    "付费测试积分总量应守恒，赠分不得转为可提现积分",
   );
 }
 
-test("邮箱、验证码期限、注册与邀请赠分独立记账，不能支付或提现", () => {
+test("邮箱、验证码期限、注册与邀请赠分可支付，只能提现合规收益", () => {
   const e = environment(),
     { S } = e;
   assert.throws(() => S.sendCode("a@example.com"), /北大邮箱/);
@@ -144,12 +144,31 @@ test("邮箱、验证码期限、注册与邀请赠分独立记账，不能支�
   for (let i = 0; i < 5; i++) register(S, "invite" + i, "45甲楼", 3, code);
   S.switchTo(id);
   assert.equal(S.wallet().bonus, 150);
-  assert.throws(() => S.publish(form()), /赠分/);
+  const task = S.publish(form());
+  assert.equal(S.wallet().available, 130);
+  S.cancel(task.id);
+  assert.equal(S.wallet().available, 150);
   assert.throws(() => S.withdraw(10), /接单收益/);
   assert.throws(() => S.refundTopup(10), /未使用/);
   const expired = S.sendCode("expired@pku.edu.cn");
   e.advance(600001);
   assert.throws(() => S.login("expired@pku.edu.cn", expired), /过期/);
+  assertLedger(e);
+});
+test("赠分可支付跑腿与餐费，结算和退款保留提现属性", () => {
+  const e = environment(), { S } = e;
+  e.runner = register(S, "runner");
+  e.pub = register(S, "publisher");
+  assert.equal(S.wallet().available, 50);
+  S.recharge(1);
+  const task = S.publish(form({ service: "canteen_buy", pickup: "农园", reward: 5, mealBudget: 10 }));
+  S.increaseBudget(task.id, 10);
+  finish(e, task, 15);
+  assert.equal(S.wallet().available, 40);
+  S.switchTo(e.runner);
+  assert.equal(S.wallet().available, 70);
+  assert.equal(S.withdraw(10), 1);
+  assert.throws(() => S.withdraw(10), /接单收益/);
   assertLedger(e);
 });
 test("同楼同层和出入确认限制，自己不能接单", () => {

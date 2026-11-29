@@ -55,7 +55,7 @@
   const S = {
     KEY: null, refresh, logout: clear, me: () => copy(state.user),
     total: (u) => u.topup + u.earnings + u.bonus,
-    spendable: (u) => u.topup + u.earnings,
+    spendable: (u) => S.total(u),
     wallet: () => copy(state.wallet), listTasks: () => copy(state.tasks),
     task: (id) => copy(state.detail?.id === id ? state.detail : state.tasks.find((t) => t.id === id) || null),
     ledger: () => copy(state.ledger), notices: () => copy(state.notices), cases: () => copy(state.cases),
