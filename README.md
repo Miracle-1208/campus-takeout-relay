@@ -1,10 +1,10 @@
 # 接力 · 校园外卖代取
 
-[访问懒了蛙正式站](https://lazyfrog.cn/) · 北大校园帮取与食堂配送
+[访问懒了蛙正式站](https://lazyfrog.cn/) · [查看正式站源码（production 分支）](https://github.com/Miracle-1208/campus-takeout-relay/tree/production)
 
 > 北大校园外卖代取网站：用积分发布悬赏，让同学把外卖从校门带到宿舍楼下或宿舍门口。
 
-这个仓库保留了早期的**纯前端演示版**，可以直接在浏览器中运行。演示数据保存在浏览器的 localStorage 里。
+默认的 main 分支保留了早期的**纯前端演示版**，可以直接在浏览器中运行。演示数据保存在浏览器的 localStorage 里。
 
 需求文档见 [docs/项目初稿.md](docs/项目初稿.md)。
 
