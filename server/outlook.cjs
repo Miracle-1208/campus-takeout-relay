@@ -162,7 +162,7 @@ async function createOutlookClient(config, fetchImpl = fetch) {
       await send(
         email,
         "懒了蛙｜登录验证码",
-        `你的登录验证码是：${code}\n\n10 分钟内有效，只能使用一次。请勿把验证码告诉他人。\n如果不是你本人操作，请忽略这封邮件。\n\n懒了蛙 · 校园帮取`,
+        `你的登录验证码是：${code}\n────────\n\n10 分钟内有效，只能使用一次。请勿把验证码告诉他人。\n如果不是你本人操作，请忽略这封邮件。\n\n懒了蛙 · 校园帮取`,
       );
     },
     async sendTest() {
