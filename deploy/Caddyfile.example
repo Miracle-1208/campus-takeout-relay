@@ -1,0 +1,6 @@
+# Replace example.invalid with the same domain as PUBLIC_ORIGIN.
+# Use this only after the domain points to this server and publication is ready.
+example.invalid {
+    encode zstd gzip
+    reverse_proxy 127.0.0.1:8787
+}

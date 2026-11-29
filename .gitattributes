@@ -1,0 +1,12 @@
+# 发布清单按原始文件字节计算 SHA-256，检出部署文件时保留原始换行。
+/index.html -text
+/css/** -text
+/js/** -text
+/server/** -text
+/scripts/database.cjs -text
+/scripts/mail.cjs -text
+/scripts/outlook.cjs -text
+/deploy/** -text
+/package*.json -text
+/LICENSE -text
+/release-manifest.json -text

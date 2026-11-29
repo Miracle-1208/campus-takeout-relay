@@ -1,440 +1,890 @@
-// 页面层：基于 hash 路由的单页应用，所有数据读写都通过 window.Store
+// 页面层：原生 JavaScript 单页应用；数据操作统一经过 Store。
 (function () {
-  const C = window.CONFIG, S = window.Store;
-  const $ = (sel, el = document) => el.querySelector(sel);
-  const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-  const view = $('#view');
-
-  // ---------- 小工具 ----------
-  let toastTimer;
-  function toast(msg, kind = '') {
-    const el = $('#toast'); el.textContent = msg; el.className = 'show ' + kind;
-    clearTimeout(toastTimer); toastTimer = setTimeout(() => (el.className = ''), kind === 'long' ? 9000 : 3200);
-  }
-  function go(hash) { if (location.hash === hash) render(); else location.hash = hash; }
-  function guard(fn) { return (...a) => { try { return fn(...a); } catch (e) { toast(e.message, 'err'); } }; }
-  const fmtTime = (ts) => { const d = new Date(ts); return `${d.getMonth() + 1}月${d.getDate()}日 ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
-  const ago = (ts) => { const m = Math.round((Date.now() - ts) / 60000); return m < 1 ? '刚刚' : m < 60 ? `${m} 分钟前` : m < 1440 ? `${Math.floor(m / 60)} 小时前` : fmtTime(ts); };
-  function countdown(deadline) {
-    const ms = deadline - Date.now();
-    if (ms <= 0) return '已超时';
-    const m = Math.floor(ms / 60000), s = Math.floor((ms % 60000) / 1000);
-    return `剩余 ${m}:${String(s).padStart(2, '0')}`;
-  }
-  const STATUS = {
-    waiting: '等第一段送达', open: '待接单', accepted: '配送中', overdue: '已超时',
-    delivered: '已送达，待确认', negotiating: '协商中', completed: '已完成', cancelled: '已撤回', removed: '已下架'
-  };
-  const name = (id) => { const u = S.user(id); return u ? u.nickname : '—'; };
-
-  // 路线条：本项目的标志性元素，三站对应三类任务
-  function route(type, size = '') {
+  "use strict";
+  const C = window.CONFIG,
+    S = window.Store,
+    A = window.Auth,
+    M = window.Media,
+    $ = (s, el = document) => el.querySelector(s);
+  const esc = (s) =>
+    String(s ?? "").replace(
+      /[&<>"']/g,
+      (c) =>
+        ({
+          "&": "&amp;",
+          "<": "&lt;",
+          ">": "&gt;",
+          '"': "&quot;",
+          "'": "&#39;",
+        })[c],
+    );
+  const fmt = (ts) =>
+    ts ? new Date(ts).toLocaleString("zh-CN", { hour12: false }) : "—";
+  const ended = (t) => ["completed", "cancelled"].includes(t.status);
+  const opt = (values, current) =>
+    Object.entries(
+      Array.isArray(values)
+        ? Object.fromEntries(values.map((x) => [x, x]))
+        : values,
+    )
+      .map(
+        ([v, l]) =>
+          `<option value="${esc(v)}" ${String(v) === String(current) ? "selected" : ""}>${esc(l)}</option>`,
+      )
+      .join("");
+  const select = (name, label, values, current, attrs = "") =>
+    `<label>${label}<select name="${name}" ${attrs}>${opt(values, current)}</select></label>`;
+  const input = (name, label, value = "", attrs = "") =>
+    `<label>${label}<input name="${name}" value="${esc(value)}" ${attrs}></label>`;
+  const checkbox = (name, label, checked = false) =>
+    `<label class="check"><input type="checkbox" name="${name}" ${checked ? "checked" : ""}><span>${label}</span></label>`;
+  const button = (act, label, ghost = false, attrs = "") =>
+    `<button type="button" class="btn ${ghost ? "ghost" : ""}" data-act="${act}" ${attrs}>${label}</button>`;
+  const empty = (text) => `<div class="empty">${text}</div>`;
+  const badge = (t) =>
+    `<span class="tag ${t.status}">${C.STATUS[t.status]}</span>${t.late && !ended(t) ? '<span class="tag overdue">已超时 · 可协商</span>' : ""}`;
+  const route = (type, size = "") => {
     const on = { 1: [1, 0, 1], 2: [1, 1, 0], 3: [0, 1, 1] }[type];
-    const seg = { 1: [1, 1], 2: [1, 0], 3: [0, 1] }[type];
-    const st = (i, label) => `<span class="st ${on[i] ? 'on' : seg[0] && seg[1] && i === 1 ? 'pass' : ''}"><b></b><em>${label}</em></span>`;
-    return `<div class="route ${size}" aria-label="${C.TASK_TYPES[type].name}">
-      ${st(0, '校门')}<i class="seg ${seg[0] ? 'on' : ''}"></i>${st(1, '楼下')}<i class="seg ${seg[1] ? 'on' : ''}"></i>${st(2, '门口')}
-    </div>`;
-  }
-  const where = (t) => {
-    const from = t.type === 3 ? `${t.building} 楼下` : `${t.gate}`;
-    const to = t.type === 2 ? `${t.building} 楼下` : `${t.building} ${t.room}`;
-    return `${esc(from)} 到 ${esc(to)}`;
+    return `<div class="route ${size}" aria-label="${C.TASK_TYPES[type].name}">${["取餐点", "楼下", "门口"].map((l, i) => `${i ? `<i class="seg ${type === 1 || (type === 2 && i === 1) || (type === 3 && i === 2) ? "on" : ""}"></i>` : ""}<span class="st ${on[i] ? "on" : ""}"><b></b><em>${l}</em></span>`).join("")}</div>`;
   };
-
-  // ---------- 顶栏 ----------
+  const where = (t) =>
+    `${esc(t.pickup)} → ${esc(t.building)} · ${t.type === 2 ? "楼下" : t.floor + " 层"}`;
+  const fileField = (name, label) =>
+    `<label>${label}<input type="file" name="${name}" accept="image/*"></label>`;
+  let timer,
+    filter = "all",
+    dirty = false,
+    lastSignature = "",
+    busy = false,
+    initialized = false,
+    sendingCode = false,
+    resendAt = 0;
+  const view = $("#view");
+  function toast(msg, error = false) {
+    const el = $("#toast");
+    el.textContent = msg;
+    el.className = "show" + (error ? " err" : "");
+    clearTimeout(timer);
+    timer = setTimeout(() => (el.className = ""), 5500);
+  }
+  function go(hash) {
+    if (location.hash === hash) loadRoute().catch((error) => toast(error.message, true));
+    else location.hash = hash;
+  }
+  async function loadRoute() {
+    const hash = location.hash;
+    await S.refresh?.();
+    if (hash === location.hash) render();
+  }
+  const taskId = () => location.hash.split("/")[2];
   function topbar() {
-    const u = S.me();
-    const r = location.hash.split('/')[1] || '';
-    const link = (h, label) => `<a href="#/${h}" class="${r === h ? 'cur' : ''}">${label}</a>`;
-    $('#topbar').innerHTML = `
-      <a class="logo" href="#/${u ? 'tasks' : ''}"><span class="logo-mark"></span>接力</a>
-      ${u ? `<nav>${link('tasks', '任务大厅')}${link('publish', '发布悬赏')}${link('mine', '我的任务')}${link('me', '我的')}</nav>
-        <a class="pts" href="#/me" title="赠送 ${u.bonus} · 可提现 ${u.cash}"><span class="coin"></span>${S.total(u)}</a>`
-        : `<nav></nav><a class="btn small" href="#/login">登录</a>`}`;
+    const u = S.me(),
+      page = location.hash.split("/")[1] || "",
+      unread = S.notices().filter((n) => !n.read).length;
+    const link = (h, label) =>
+      `<a href="#/${h}" class="${page === h ? "cur" : ""}">${label}</a>`;
+    $("#topbar").innerHTML =
+      `<a class="logo" href="#/"><span class="logo-mark">${serviceIcon("takeout")}</span>${C.BRAND}<span class="campus-label">北京大学</span></a>${u ? `<nav>${link("tasks", "任务大厅")}${link("publish", "发布任务")}${link("mine", "我的任务")}${link("notifications", `消息${unread ? " · " + unread : ""}`)}${link("me", "我的")}${u.role === "admin" ? link("admin", "试点管理") : ""}</nav><a class="pts" href="#/me" title="可支付任务的测试积分"><span class="coin"></span>${S.spendable(u)}</a>` : '<nav><a href="#/tasks">任务大厅</a></nav><a class="btn small" href="#/login">登录 / 注册</a>'}`;
   }
-
-  // ---------- 页面 ----------
   const pages = {};
-
-  pages[''] = () => `
-    <section class="hero">
-      <h1>外卖到了校门口，<br>让同楼的同学顺路带上来。</h1>
-      <div class="hero-route">${route(1, 'xl')}</div>
-      <p class="lede">发一条积分悬赏，写清楚从哪个校门取、送到楼下还是门口。接单的同学送到后拍照，你确认收货，积分就转给对方。</p>
-      <div class="row">
-        <a class="btn" href="#/${S.me() ? 'tasks' : 'login'}">${S.me() ? '进入任务大厅' : '用北大邮箱登录'}</a>
-        <a class="btn ghost" href="#/rules">看看规则</a>
-      </div>
-    </section>
-    <section class="kinds">
-      ${[1, 2, 3].map((k) => `<div class="kind">${route(k)}<h3>${C.TASK_TYPES[k].name}</h3><p>${C.TASK_TYPES[k].sameFloor ? '送到门口，只有和你同一层的同学能接。' : '送到楼下，任何同学都能接。'}</p></div>`).join('')}
-    </section>`;
-
-  pages.rules = () => `
-    <section class="page narrow prose">
-      <h2>规则</h2>
-      <h3>积分怎么来</h3>
-      <p>新用户注册送 ${C.SIGNUP_BONUS} 积分；充值 1 元得 ${C.POINTS_PER_YUAN} 积分；完成任务得到对方的悬赏；每邀请 ${C.INVITE_BATCH} 位同学注册，奖励 ${C.INVITE_REWARD} 积分。注册赠送和邀请奖励属于赠送积分，不能提现，其余积分可随时提现。</p>
-      <h3>任务流程</h3>
-      <p>发布悬赏时积分先被冻结。有人接单后开始计时，接单人需在时限内送达并上传照片，发布者确认收货后积分转给接单人。从接单到任务结束，双方可以在任务页的临时聊天里沟通。</p>
-      <h3>两步接力</h3>
-      <p>如果同层没人顺路，可以拆成两段：第一段从校门送到楼下，任何人都能接；送到后第二段自动开放，由同层同学从楼下带到门口。</p>
-      <h3>超时怎么办</h3>
-      <p>超时后由双方协商：任何一方提出“接单人拿多少积分”，对方同意后结算，剩下的积分退还发布者。</p>
-      <h3>违规处理</h3>
-      <p>接单后放弃或被判定未完成，扣 ${C.ABANDON_PENALTY} 积分；${C.BAN_WINDOW_DAYS} 天内累计 ${C.BAN_STRIKES} 次将被封禁。利用悬赏帖发布违法信息，被 ${C.REPORTS_TO_REMOVE} 位同学举报后帖子下架、账号封禁。</p>
-    </section>`;
-
-  pages.login = () => `
-    <section class="page narrow">
-      <h2>用北大邮箱登录</h2>
-      <p class="muted">没有账号时会自动注册，并赠送 ${C.SIGNUP_BONUS} 积分。</p>
-      <form data-form="login" class="form">
-        <label>北大邮箱<input name="email" type="email" required placeholder="学号@stu.pku.edu.cn" autocomplete="email"></label>
-        <label>验证码
-          <span class="inline"><input name="code" inputmode="numeric" maxlength="6" required placeholder="6 位数字">
-          <button type="button" class="btn ghost" data-act="send-code">获取验证码</button></span>
-        </label>
-        <label>邀请码（选填）<input name="invite" maxlength="6" placeholder="同学给你的 6 位邀请码"></label>
-        <button class="btn">登录</button>
-      </form>
-      <p class="note">演示版不会真的发邮件，验证码会直接显示在页面底部。</p>
-    </section>`;
-
-  function taskRow(t, u) {
-    const why = S.canAccept(t, u);
-    return `<a class="task" href="#/task/${t.id}">
-      <div class="task-route">${route(t.type)}</div>
-      <div class="task-main">
-        <div class="task-where">${where(t)}</div>
-        <div class="task-meta">${C.TASK_TYPES[t.type].short}${t.step ? ` · 两步接力第 ${t.step} 段` : ''} · 限时 ${t.limitMin} 分钟 · ${esc(name(t.publisherId))} · ${ago(t.createdAt)}</div>
-        ${t.note ? `<div class="task-note">${esc(t.note)}</div>` : ''}
-      </div>
-      <div class="task-side">
-        <div class="reward"><span class="coin"></span>${t.reward}</div>
-        <div class="tag ${t.status}">${t.status === 'open' ? (why ? (C.TASK_TYPES[t.type].sameFloor && why.includes('层') ? '限同层' : '待接单') : '可接') : STATUS[t.status]}</div>
-      </div>
-    </a>`;
+  function serviceIcon(kind) {
+    const shapes = {
+      takeout:
+        '<path d="M11 17h26l3 25H8l3-25Z" fill="currentColor" opacity=".12"/><path d="M11 17h26l3 25H8l3-25Z"/><path d="M17 19v-8a7 7 0 0 1 14 0v8"/><path d="M18 29c3 5 9 5 12 0"/>',
+      canteen_buy:
+        '<path d="M6 25h36c-1 11-8 17-18 17S7 36 6 25Z" fill="currentColor" opacity=".12"/><path d="M6 25h36c-1 11-8 17-18 17S7 36 6 25Z"/><path d="M4 25h40M16 43h16M27 17 39 4M21 17 31 4M13 9c-4 5 4 6 0 11"/>',
+      up: '<path d="M7 41h11V30h11V19h12"/><path d="M10 23V8m-5 5 5-5 5 5"/><rect x="26" y="5" width="15" height="14" rx="2" fill="currentColor" opacity=".12"/><rect x="26" y="5" width="15" height="14" rx="2"/><path d="M31 5v5h5V5"/>',
+    };
+    return `<svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${shapes[kind === "canteen_pickup" ? "canteen_buy" : kind] || shapes.takeout}</svg>`;
   }
-
-  let filter = 'all';
+  const arrow =
+    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14m-5-5 5 5-5 5"/></svg>';
+  let homeFilter = "all";
+  const nextKey = "ctr_next_v2";
+  function resumeIntent() {
+    const next = sessionStorage.getItem(nextKey);
+    sessionStorage.removeItem(nextKey);
+    go(
+      next &&
+        /^#\/(?:publish|task|mine|notifications|me|admin)(?:\/[^/?#]+)?$/.test(
+          next,
+        )
+        ? next
+        : "#/tasks",
+    );
+  }
+  pages[""] = () => {
+    const u = S.me(),
+      all = S.listTasks(),
+      open = all.filter((t) => t.status === "open");
+    const tasks = open.filter(
+      (t) =>
+        homeFilter === "all" ||
+        (homeFilter === "canteen"
+          ? t.service !== "takeout"
+          : homeFilter === "up"
+            ? t.type === 3
+            : t.service === "takeout" && t.type !== 3),
+    );
+    const ongoing = u
+      ? all.filter((t) => t.isParty && !ended(t) && t.status !== "open").length
+      : 0;
+    return `<section class="campus-home">
+      <div class="home-intro"><h1>外卖到了，<span>找人帮取。</span></h1></div>
+      <section class="service-section" aria-label="发布帮取任务">
+        ${[
+          ["takeout", "外卖帮取", "校门、外卖柜 → 宿舍", "帮我取外卖"],
+          ["canteen_buy", "食堂带饭", "买好一份，顺路带回", "帮我带份饭"],
+          ["up", "楼内帮送", "宿舍楼下 → 房间门口", "帮我送上楼"],
+        ]
+          .map(
+            ([id, title, text, action]) =>
+              `<a class="service-entry" href="#/publish/${id}" aria-label="${action}"><span class="service-icon">${serviceIcon(id)}</span><div class="service-copy"><h2>${title}</h2><p>${text}</p></div><span class="service-go">${arrow}</span></a>`,
+          )
+          .join("")}
+      </section>
+      ${ongoing ? `<a class="home-progress" href="#/mine"><span>你有 <b>${ongoing}</b> 单进行中</span><span>查看进度 ${arrow}</span></a>` : ""}
+      <section class="home-orders" aria-labelledby="home-orders-title">
+        <div class="home-orders-heading"><div><h2 id="home-orders-title">顺路接一单</h2><span>${open.length} 单待接</span></div><a href="#/tasks">任务大厅 ${arrow}</a></div>
+        <div class="home-tabs" aria-label="筛选待接任务">${Object.entries({
+          all: "全部",
+          takeout: "外卖帮取",
+          canteen: "食堂带饭",
+          up: "楼内帮送",
+        })
+          .map(
+            ([value, label]) =>
+              `<button type="button" class="${homeFilter === value ? "selected" : ""}" data-act="home-filter" data-value="${value}" aria-pressed="${homeFilter === value}">${label}</button>`,
+          )
+          .join("")}</div>
+        <div class="home-task-list">${
+          tasks
+            .slice(0, 4)
+            .map(
+              (t) =>
+                `<a class="home-task" href="#/task/${t.id}"><span class="home-task-icon">${serviceIcon(t.type === 3 ? "up" : t.service)}</span><div class="home-task-main"><span class="home-task-label">${C.SERVICES[t.service]}${t.step ? " · 接力第 " + t.step + " 段" : ""}</span><h3>${esc(t.pickup)} <span class="route-arrow">→</span> <span class="home-destination">${esc(t.building)} · ${t.type === 2 ? "楼下" : t.floor + " 层"}</span></h3><p>${C.TASK_TYPES[t.type].short} · ${t.limitMin} 分钟内${C.TASK_TYPES[t.type].sameFloor ? " · 限同楼同层" : ""}</p></div><div class="home-task-reward"><strong>${t.reward}</strong><span>积分</span><small>查看任务 ${arrow}</small></div></a>`,
+            )
+            .join("") ||
+          `<div class="home-empty">${serviceIcon(homeFilter === "up" ? "up" : "takeout")}<h3>${open.length ? "这个分类暂时没有任务" : "暂时没有待接任务"}</h3><a href="#/publish">有外卖要取？发一单 ${arrow}</a></div>`
+        }</div>
+      </section>
+      <footer class="home-footer"><span>懒了蛙 · 北京大学</span><div><a href="#/rules">使用规则</a><span>${A.real ? "在线试点 · 无真实付款" : "本地演示 · 无真实付款"}</span></div></footer>
+    </section>`;
+  };
+  pages.login =
+    () => `<section class="login-page"><div class="login-content"><a class="login-back" href="#/">← 返回首页</a><span class="login-symbol">${serviceIcon("takeout")}</span><h1>校园邮箱登录</h1><p class="login-subtitle">用北大邮箱，和同学顺路带一份。</p><form class="entry-form" data-form="login">
+    <label class="entry-field"><span>校园邮箱</span><input name="email" type="email" required placeholder="你的邮箱 @pku.edu.cn" autocomplete="email"></label>
+    <div class="entry-field"><label for="login-code">验证码</label><div class="entry-code"><input id="login-code" name="code" inputmode="numeric" maxlength="6" required placeholder="6 位验证码" autocomplete="one-time-code"><button type="button" data-act="send-code">获取验证码</button></div></div>
+    <details class="entry-invite"><summary>有邀请码？</summary><label class="entry-field"><span class="sr-only">邀请码</span><input name="invite" maxlength="6" placeholder="邀请码（选填）"></label></details>
+    <button class="entry-primary" type="submit">登录 / 注册</button><p class="entry-form-note">首次登录自动注册</p>
+  </form><p class="login-note"><a href="#/rules">使用规则</a><span>${A.real ? "在线试点 · 无真实付款" : "本地演示 · 无真实付款"}</span></p></div></section>`;
+  function taskRow(t) {
+    return `<a class="task" href="#/task/${t.id}"><div class="task-route"><span class="type-label">${C.TASK_TYPES[t.type].short}</span></div><div class="task-main"><div class="task-meta">${C.SERVICES[t.service]} · #${t.shortId}${t.step ? " · 接力第 " + t.step + " 段" : ""}</div><div class="task-where">${where(t)}</div><div class="task-meta">限时 ${t.limitMin} 分钟 · ${esc(t.publisherName)}${C.TASK_TYPES[t.type].sameFloor ? " · 同楼同层" : ""}</div>${t.note ? `<div class="task-note">${esc(t.note)}</div>` : ""}</div><div class="task-side"><div class="reward"><span class="coin"></span>${t.reward}</div>${badge(t)}${t.mealBudget ? `<small>另锁餐费 ${t.mealBudget} 分</small>` : ""}</div></a>`;
+  }
   pages.tasks = () => {
     const u = S.me();
-    let list = S.listTasks().filter((t) => ['open', 'waiting'].includes(t.status));
-    if (filter === 'can') list = list.filter((t) => !S.canAccept(t, u));
-    else if (filter !== 'all') list = list.filter((t) => String(t.type) === filter);
-    const chip = (v, l) => `<button class="chip ${filter === v ? 'cur' : ''}" data-act="filter" data-v="${v}">${l}</button>`;
-    return `<section class="page">
-      ${!u.building ? `<div class="banner">先到“我的”里填写宿舍楼和楼层，才能发布和接单。<a href="#/me">去填写</a></div>` : ''}
-      <div class="head"><h2>任务大厅</h2><a class="btn" href="#/publish">发布悬赏</a></div>
-      <div class="chips">${chip('all', '全部')}${chip('can', '我能接的')}${chip('1', '校门 → 门口')}${chip('2', '校门 → 楼下')}${chip('3', '楼下 → 门口')}</div>
-      <div class="list">${list.map((t) => taskRow(t, u)).join('') || `<div class="empty">这里暂时没有任务。<a href="#/publish">发布一条</a>，或者到“我的”页加载演示数据看看效果。</div>`}</div>
-    </section>`;
+    let tasks = S.listTasks().filter((t) => t.status === "open");
+    if (filter === "can" && u) tasks = tasks.filter((t) => !t.canAcceptReason);
+    else if (filter === "relay") tasks = tasks.filter((t) => t.groupId);
+    else if (["door", "down", "up"].includes(filter))
+      tasks = tasks.filter(
+        (t) => t.type === { door: 1, down: 2, up: 3 }[filter],
+      );
+    else if (!["all", "can"].includes(filter))
+      tasks = tasks.filter((t) => t.service === filter);
+    return `<section class="page">${u && !u.building ? '<div class="banner">请先填写宿舍楼和楼层。<a href="#/me">完善资料</a></div>' : ""}<div class="head"><div><h2>任务大厅</h2></div><a class="btn" href="#/publish">发布任务</a></div><p class="muted">每人同时最多接 ${C.MAX_ACTIVE_TASKS} 单，接力预约也计入上限。房号、照片和取餐码不在大厅展示。</p><div class="chips">${Object.entries(
+      {
+        all: "全部",
+        ...(u ? { can: "我能接的" } : {}),
+        takeout: "外卖帮取",
+        canteen_buy: "食堂代买",
+        canteen_pickup: "食堂代取",
+        relay: "两步接力",
+        door: "送到门口",
+        down: "送到楼下",
+        up: "楼内帮送",
+      },
+    )
+      .map(
+        ([v, l]) =>
+          `<button class="chip ${v === filter ? "cur" : ""}" data-act="filter" data-value="${v}">${l}</button>`,
+      )
+      .join(
+        "",
+      )}</div><div class="list">${tasks.map(taskRow).join("") || empty("暂时没有符合条件的任务。可在“我的”加载演示任务。")}</div></section>`;
   };
-
   pages.publish = () => {
     const u = S.me();
-    if (!u.building) return `<section class="page narrow"><h2>发布悬赏</h2><div class="banner">发布前需要先填写宿舍楼和楼层，接单人才知道送到哪里。<a href="#/me">去填写</a></div></section>`;
-    const opt = (arr) => arr.map((x) => `<option>${esc(x)}</option>`).join('');
-    return `<section class="page narrow">
-      <h2>发布悬赏</h2>
-      <p class="muted">送到 ${esc(u.building)} ${u.floor} 层 · 当前积分 ${S.total(u)}</p>
-      <form data-form="publish" class="form">
-        <fieldset class="modes">
-          <label class="mode"><input type="radio" name="mode" value="single" checked><span>一段送达</span></label>
-          <label class="mode"><input type="radio" name="mode" value="twostep"><span>两步接力</span></label>
-        </fieldset>
-        <fieldset class="types" data-for="single">
-          ${[1, 2, 3].map((k) => `<label class="type"><input type="radio" name="type" value="${k}" ${k === 1 ? 'checked' : ''}>${route(k)}<span>${C.TASK_TYPES[k].name}</span><small>${C.TASK_TYPES[k].sameFloor ? '限同层同学接单' : '所有人可接'}</small></label>`).join('')}
-        </fieldset>
-        <div class="twostep-info" data-for="twostep" hidden>${route(2)}${route(3)}<p>第一段任何人可接，送到楼下后第二段自动开放给同层同学。两段分别设置悬赏。</p></div>
-        <label data-need="gate">取餐校门<select name="gate">${opt(C.GATES)}</select></label>
-        <label data-need="room">宿舍门牌号<input name="room" maxlength="10" placeholder="例如 312"></label>
-        <div class="grid2">
-          <label data-for="single">悬赏积分<input name="reward" type="number" min="${C.MIN_REWARD}" value="20"></label>
-          <label data-for="twostep" hidden>第一段悬赏<input name="reward1" type="number" min="${C.MIN_REWARD}" value="15"></label>
-          <label data-for="twostep" hidden>第二段悬赏<input name="reward2" type="number" min="${C.MIN_REWARD}" value="10"></label>
-          <label>完成时限（分钟）<input name="limitMin" type="number" min="5" max="180" value="30"></label>
-        </div>
-        <label>备注<textarea name="note" rows="3" maxlength="200" placeholder="外卖平台、取餐码尾号、几份餐、特殊要求"></textarea></label>
-        <div class="sum">发布后将冻结 <b id="sum">20</b> 积分，任务完成后转给接单人。</div>
-        <button class="btn">发布悬赏</button>
-      </form>
-    </section>`;
+    if (!u.building)
+      return `<section class="page narrow"><h2>发布任务</h2><div class="banner">先填写宿舍信息，才能确定配送范围。<a href="#/me">填写资料</a></div></section>`;
+    return `<section class="page narrow publish-page"><div class="eyebrow">送到 ${esc(u.building)} · ${u.floor} 层</div><h2>发布任务</h2><p class="muted">可支付 ${S.spendable(u)} 测试积分。赠送积分仅作活动余额。</p><form class="form" data-form="publish"><h3>服务与路线</h3>${select("service", "需要什么帮助", C.SERVICES, "takeout")}<div class="grid2">${select("mode", "配送方式", { single: "一段送达", twostep: "两步接力" }, "single")}<div data-visible="single">${select("type", "配送范围", Object.fromEntries(Object.entries(C.TASK_TYPES).map(([k, v]) => [k, v.name])), 2)}</div></div><div data-visible="relay" class="panel"><p>两位配送者提前匹配齐后才开始取餐。第一段由第二位接单者确认交接，第二段由收餐人确认。</p>${input("handoffPlace", "两段交接地点", "", 'maxlength="100" placeholder="如：本楼允许交接的值班台旁"')}${input("handoffTime", "约定交接时间", "", 'maxlength="100" placeholder="如：今天 12:20；双方接单后聊天确认"')}</div><div data-visible="pickup">${input("pickup", "取餐位置", "南门外卖柜", 'list="pickup-options" maxlength="80"')}<datalist id="pickup-options">${opt([...C.GATES, ...C.CANTEENS])}</datalist></div><div data-visible="door">${input("room", "宿舍房号（仅相关人员可见）", "", 'maxlength="12" placeholder="如 312"')}</div><h3>餐品与取餐凭证</h3><div class="grid2">${input("merchant", "商家 / 食堂窗口及餐品", "", 'maxlength="60" placeholder="如：农园某窗口，一份盖饭"')}${input("bags", "餐袋数量", 1, 'type="number" min="1" max="20" required')}</div><div data-visible="takeout" class="panel">${checkbox("ready", "我已确认外卖送达取餐点")}${fileField("originalPhoto", "原外卖平台的送达照片（推荐）")}${input("locker", "柜号 / 格口（没有照片时必填）", "", 'maxlength="60" placeholder="如：A 柜 06 格"')}</div><div class="panel"><p class="note">下列信息按角色展示。请勿在公开备注中填写房号、电话或取餐码。</p>${input("credential", "取餐码 / 订单尾号（选填）", "", 'maxlength="100"')}${input("phoneTail", "取餐手机号后四位（选填）", "", 'inputmode="numeric" maxlength="4"')}<details><summary>柜机确实需要完整号码</summary><div class="form">${input("phoneFull", "完整手机号（选填）", "", 'inputmode="tel" maxlength="11"')}${checkbox("phoneConsent", "我确认确有需要，并同意向当前取餐人提供完整号码；订单结束后关闭其查看权限")}</div></details></div><h3>报酬与时限</h3><div data-visible="single">${input("reward", "跑腿费（测试积分）", 20, 'type="number" min="5" max="100000" required')}</div><div data-visible="relay" class="grid2">${input("reward1", "第一段跑腿费", 20, 'type="number" min="5" max="100000" required')}${input("reward2", "第二段跑腿费", 10, 'type="number" min="5" max="100000" required')}</div><p id="price-hint" class="note"></p><div data-visible="buy" class="panel">${input("mealBudget", "餐费预算（积分，10 分 = 1 元参考金额）", 180, 'type="number" min="1" max="10000" required')}<p class="note">餐费单独锁定，按实际凭证结算。超预算需先追加，不要求无约定垫资。</p></div><div class="grid2">${input("limitMin", "每段配送时限（分钟）", 30, 'type="number" min="5" max="180" required')}${select("waitMin", "到达后等待时间", { 3: "3 分钟", 4: "4 分钟", 5: "5 分钟" }, 5)}</div><h3>收餐与等待约定</h3>${select("handoff", "最终收餐方式", C.HANDOFFS, "in_person")}<div data-visible="delegate">${input("delegateEmail", "已注册代收同学的邮箱", "", 'type="email" placeholder="同学需先注册"')}</div>${checkbox("storageConsent", "本人同意必要时放在宿舍允许的约定暂存点（仍需确认领取）")}<div data-visible="storage">${input("storageLocation", "允许暂存的具体地点", "", 'maxlength="100" placeholder="请先确认宿舍允许"')}</div>${input("waitAgreement", "等待补偿 / 无人接餐时的约定", "超时后先联系双方，不自动扣费或视为签收", 'maxlength="200"')}<label>公开备注<textarea name="note" maxlength="200" rows="2" placeholder="餐品体积、配送要求等，不要写隐私凭证"></textarea></label><div class="sum">本次锁定 <b id="sum">20</b> 测试积分。<span id="sum-detail"></span></div><button class="btn">确认约定，发布任务</button></form></section>`;
   };
-
-  function syncPublishForm() {
-    const f = $('form[data-form="publish"]'); if (!f) return;
-    const mode = f.mode.value, type = Number(f.type.value);
-    f.querySelectorAll('[data-for]').forEach((el) => (el.hidden = el.dataset.for !== mode));
-    $('[data-need="gate"]', f).hidden = mode === 'single' && type === 3;
-    $('[data-need="room"]', f).hidden = mode === 'single' && type === 2;
-    $('#sum').textContent = mode === 'twostep' ? (Number(f.reward1.value) || 0) + (Number(f.reward2.value) || 0) : Number(f.reward.value) || 0;
+  function syncPublish() {
+    const f = $('form[data-form="publish"]');
+    if (!f) return;
+    const e = f.elements,
+      service = e.service.value,
+      relay = e.mode.value === "twostep";
+    if (service !== "takeout" && e.type.value === "3") e.type.value = "2";
+    const type = relay ? 2 : Number(e.type.value),
+      visible = {
+        single: !relay,
+        relay,
+        pickup: type !== 3,
+        door: relay || type !== 2,
+        takeout: service === "takeout" && type !== 3,
+        buy: service === "canteen_buy",
+        delegate: e.handoff.value === "delegate",
+        storage: e.storageConsent.checked || e.handoff.value === "storage",
+      };
+    f.querySelectorAll("[data-visible]").forEach((el) => {
+      el.hidden = !visible[el.dataset.visible];
+      el.querySelectorAll("input,select,textarea").forEach(
+        (x) => (x.disabled = el.hidden),
+      );
+    });
+    const labor = relay
+        ? Number(e.reward1.value) + Number(e.reward2.value)
+        : Number(e.reward.value),
+      meal = service === "canteen_buy" ? Number(e.mealBudget.value) : 0;
+    $("#sum").textContent = (labor || 0) + (meal || 0);
+    $("#sum-detail").textContent = meal
+      ? `跑腿费 ${labor || 0} + 餐费预算 ${meal}。`
+      : "";
+    const q = S.quote(service, type);
+    $("#price-hint").textContent = q
+      ? `同类已结算 ${q.count} 段，跑腿费中位数 ${q.median} 测试积分；可自主报价。`
+      : "暂无同类成交参考，可自主报价。";
   }
 
-  pages.task = (id) => {
-    const t = S.task(id); const u = S.me();
-    if (!t) return `<section class="page narrow"><div class="empty">没有找到这条任务，可能已被撤回。<a href="#/tasks">回到任务大厅</a></div></section>`;
-    const isPub = t.publisherId === u.id, isRunner = t.runnerId === u.id, party = isPub || isRunner;
-    const why = S.canAccept(t, u);
-    const acts = [];
-    if (t.status === 'open' && !isPub) acts.push(why ? `<p class="muted">${esc(why)}</p>` : `<button class="btn" data-act="accept">接下这单</button>`);
-    if (['open', 'waiting'].includes(t.status) && isPub) acts.push(`<button class="btn ghost" data-act="cancel">撤回悬赏并退还积分</button>`);
-    if (isRunner && ['accepted', 'overdue'].includes(t.status)) {
-      acts.push(`<form data-form="deliver" class="upload"><label class="file"><input type="file" name="photo" accept="image/*" capture="environment"><span>选择送达照片</span></label><button class="btn">上传并标记送达</button></form>`);
-      acts.push(`<button class="btn ghost danger" data-act="abandon">放弃任务（扣 ${C.ABANDON_PENALTY} 积分）</button>`);
-    }
-    if (isPub && t.status === 'delivered') acts.push(`<button class="btn" data-act="confirm">确认收货，支付 ${t.reward} 积分</button>`);
-    if (isPub && t.status === 'overdue') acts.push(`<button class="btn ghost danger" data-act="abandon">判定未完成（接单人扣 ${C.ABANDON_PENALTY} 积分，任务重新开放）</button>`);
-    const canNegotiate = party && (t.status === 'overdue' || t.status === 'negotiating' || (t.status === 'delivered' && t.late));
-    if (!party && ['open', 'waiting'].includes(t.status)) acts.push(`<button class="link" data-act="report">举报违法信息</button>`);
-
-    const n = t.negotiation;
-    const negotiation = canNegotiate ? `<div class="panel nego">
-      <h3>超时协商</h3>
-      ${t.status === 'negotiating' ? `<p>${esc(name(n.by))} 提议：接单人获得 <b>${n.amount}</b> 积分，退还发布者 <b>${t.reward - n.amount}</b> 积分。</p>
-        ${n.by !== u.id ? `<button class="btn" data-act="agree">同意这个方案</button>` : `<p class="muted">等待对方回应，也可以修改提议。</p>`}` : `<p class="muted">任务已超时。双方商量接单人应得多少积分，剩余部分退还发布者。</p>`}
-      <form data-form="propose" class="inline"><input name="amount" type="number" min="0" max="${t.reward}" value="${n ? n.amount : Math.floor(t.reward / 2)}" aria-label="接单人获得积分"><button class="btn ghost">${t.status === 'negotiating' ? '提出新方案' : '提出方案'}</button></form>
-    </div>` : '';
-
-    const showChat = party && Boolean(t.runnerId);
-    return `<section class="page detail">
-      <a class="back" href="#/tasks">任务大厅</a>
-      <div class="detail-head">
-        ${route(t.type, 'lg')}
-        <div class="detail-title">
-          <h2>${where(t)}</h2>
-          <div class="reward big"><span class="coin"></span>${t.reward}</div>
-        </div>
-        <div class="facts">
-          <span class="tag ${t.status}">${STATUS[t.status]}${t.late && t.status !== 'completed' ? '（超时送达）' : ''}</span>
-          ${t.deadline && ['accepted', 'overdue'].includes(t.status) ? `<span class="timer" data-deadline="${t.deadline}">${countdown(t.deadline)}</span>` : `<span>限时 ${t.limitMin} 分钟</span>`}
-          ${t.step ? `<span>两步接力第 ${t.step} 段</span>` : ''}
-          <span>发布者 ${esc(name(t.publisherId))}</span>
-          ${t.runnerId ? `<span>接单人 ${esc(name(t.runnerId))}</span>` : ''}
-          ${C.TASK_TYPES[t.type].sameFloor ? `<span>限 ${esc(t.building)} ${t.floor} 层接单</span>` : ''}
-        </div>
-        ${t.note ? `<p class="note-big">${esc(t.note)}</p>` : ''}
-      </div>
-      <div class="detail-body">
-        <div class="col">
-          ${acts.length ? `<div class="actions">${acts.join('')}</div>` : ''}
-          ${negotiation}
-          ${t.settlement ? `<div class="panel"><h3>结算</h3><p>接单人获得 ${t.settlement.toRunner} 积分${t.settlement.back ? `，退还发布者 ${t.settlement.back} 积分` : ''}。</p></div>` : ''}
-          ${t.photo ? `<figure class="photo"><img src="${t.photo}" alt="送达照片"><figcaption>送达于 ${fmtTime(t.deliveredAt)}</figcaption></figure>` : ''}
-        </div>
-        ${showChat ? `<div class="col chat" id="chat">${chatHtml(t, u)}</div>` : ''}
-      </div>
-    </section>`;
-  };
-
+  function photosHtml(t) {
+    return Object.entries({
+      original: "原配送照片",
+      pickup: "取餐核验 / 餐费凭证",
+      delivery: "交付凭证",
+      storage: "暂存凭证",
+    })
+      .map(([key, label]) =>
+        t.photos[key]
+          ? `<figure class="photo"><img src="${esc(t.photos[key].data)}" alt="${label}"><figcaption>${label} · ${t.photos[key].source === "camera" ? "站内相机" : "上传照片"} · ${fmt(t.photos[key].ts)}（本机记录）</figcaption></figure>`
+          : "",
+      )
+      .join("");
+  }
   function chatHtml(t, u) {
-    const msgs = S.messages(t.id);
-    const open = S.chatOpen(t);
-    return `<h3>临时聊天<small>${open ? '任务结束后关闭' : '已关闭'}</small></h3>
-      <div class="msgs" id="msgs">${msgs.map((m) => m.from === 'system' ? `<div class="sys">${esc(m.text)}</div>`
-        : `<div class="msg ${m.from === u.id ? 'mine' : ''}"><span>${esc(m.text)}</span><time>${fmtTime(m.ts).split(' ')[1]}</time></div>`).join('') || '<div class="sys">还没有消息</div>'}</div>
-      ${open ? `<form data-form="chat" class="chat-form"><input name="text" id="chat-text" autocomplete="off" placeholder="比如：我到东门了，取餐码是多少？" maxlength="500"><button class="btn">发送</button></form>` : ''}`;
+    return `<h3>订单临时聊天<small>${ended(t) ? "已关闭" : "订单相关人员可见"}</small></h3><div class="msgs" id="msgs">${
+      S.messages(t.id)
+        .map((m) =>
+          m.from === "system"
+            ? `<div class="sys">${esc(m.text)}</div>`
+            : `<div class="msg ${m.from === u.id ? "mine" : ""}"><span>${esc(m.text)}</span><time>${new Date(m.ts).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" })}</time></div>`,
+        )
+        .join("") || empty("还没有消息")
+    }</div>${!ended(t) && t.runnerId && t.isParty ? '<form data-form="chat" class="chat-form"><input name="text" aria-label="聊天消息" maxlength="500" required placeholder="约定交接时间，或联系收餐人"><button class="btn">发送</button></form>' : '<p class="note">任务结束，接单者不再查看包含私人凭证的聊天内容。</p>'}`;
   }
-
-  pages.mine = () => {
-    const u = S.me(); const all = S.listTasks();
-    const pub = all.filter((t) => t.publisherId === u.id), run = all.filter((t) => t.runnerId === u.id);
-    const row = (t) => `<a class="task" href="#/task/${t.id}"><div class="task-route">${route(t.type)}</div>
-      <div class="task-main"><div class="task-where">${where(t)}</div><div class="task-meta">${ago(t.createdAt)}${t.step ? ` · 两步接力第 ${t.step} 段` : ''}</div></div>
-      <div class="task-side"><div class="reward"><span class="coin"></span>${t.reward}</div><div class="tag ${t.status}">${STATUS[t.status]}</div></div></a>`;
-    return `<section class="page">
-      <h2>我的任务</h2>
-      <h3 class="sub">我发布的</h3><div class="list">${pub.map(row).join('') || '<div class="empty">还没有发布过悬赏。<a href="#/publish">发布一条</a></div>'}</div>
-      <h3 class="sub">我接的</h3><div class="list">${run.map(row).join('') || '<div class="empty">还没有接过单。<a href="#/tasks">去任务大厅看看</a></div>'}</div>
-    </section>`;
+  function orderActions(t, u) {
+    const a = [];
+    if (t.isParty && t.relatedStatus === "disputed")
+      a.push(
+        '<div class="banner">另一段正在处理异常，请暂停配送。可查看另一段记录、继续沟通或申报本段情况。</div>',
+      );
+    if (t.status === "open" && !t.isPublisher)
+      a.push(
+        t.canAcceptReason
+          ? `<p class="muted">${esc(t.canAcceptReason)}</p>`
+          : button("accept", "接下这一段"),
+      );
+    if (
+      t.isPublisher &&
+      ["open", "matched", "accepted", "waiting_handoff"].includes(t.status)
+    )
+      a.push(button("cancel", "取消尚未履约的任务并退款", true));
+    if (
+      t.isRunner &&
+      ["matched", "accepted", "waiting_handoff"].includes(t.status) &&
+      !t.handoffConfirmedAt
+    )
+      a.push(button("abandon", "申请退出并重新匹配", true));
+    if (t.status === "matched")
+      a.push('<p class="banner">另一段尚未匹配，请先等待，不要开始取餐。</p>');
+    if (t.status === "waiting_handoff")
+      a.push(
+        `<p class="banner">请按约定到楼下接餐。先进入<a href="#/task/${t.relatedId}">第一段订单</a>确认收到餐品，再开始本段核验。</p>`,
+      );
+    if (t.isRunner && t.status === "accepted")
+      a.push(
+        `<form class="form panel" data-form="pickup"><h3>按单核验 · #${t.shortId}</h3><p>${esc(t.merchant || "按取餐凭证核对")} · ${t.bags} 袋。请标记订单编号，不拆封检查。</p>${checkbox("merchantChecked", "已核对商家 / 窗口")}${checkbox("bagsChecked", "已核对餐袋数量")}${checkbox("orderChecked", "已核对订单编号或取餐凭证")}${fileField("photo", t.service === "canteen_buy" && t.step !== 2 ? "餐费凭证（必填）" : "取餐核验照片（推荐）")}${t.service === "canteen_buy" && t.step !== 2 ? input("mealActual", `实际餐费积分（预算 ${t.mealBudget}）`, t.mealBudget, 'type="number" min="0" max="' + t.mealBudget + '" required') : ""}<button class="btn">核验完成，已取餐</button></form>`,
+      );
+    if (t.isRunner && t.status === "picked_up")
+      a.push(button("start", "开始配送"));
+    if (t.isRunner && ["picked_up", "delivering"].includes(t.status))
+      a.push(button("notify", "提前提醒收餐人", true));
+    if (t.isRunner && t.status === "delivering")
+      a.push(button("arrive", "已到达，开始等待交接"));
+    if (t.isRunner && t.status === "arrived") {
+      a.push(
+        `<div class="panel"><p>约定等待 ${t.waitMin} 分钟：<span class="timer" data-wait="${t.waitUntil}"></span></p><p class="note">${esc(t.waitAgreement)}</p>${button("deliver", t.step === 1 ? "拍摄楼下交接凭证" : "拍摄交付凭证")}${t.storageAllowed && t.step !== 1 ? button("store", "等待结束后，放入约定暂存点", true, `data-store-after="${t.waitUntil}"`) : '<p class="note">没有约定可用暂存点，请联系双方协调，勿随意放在楼道。</p>'}</div>`,
+      );
+    }
+    if (t.canConfirm && ["delivered", "stored"].includes(t.status))
+      a.push(
+        button(
+          "confirm",
+          t.step === 1
+            ? "我已收到餐，确认两段交接"
+            : t.status === "stored"
+              ? "我已从暂存点领到餐，确认收餐"
+              : "我已收到餐，确认结算",
+        ),
+      );
+    if (t.status === "stored")
+      a.push(
+        '<p class="banner">暂存待领取。照片不会触发自动签收或自动结算。</p>',
+      );
+    if (
+      t.isPublisher &&
+      t.service === "canteen_buy" &&
+      t.step !== 2 &&
+      ["open", "matched", "accepted"].includes(t.status)
+    )
+      a.push(
+        `<form class="panel" data-form="budget"><h3>追加餐费预算</h3><div class="inline"><input name="points" aria-label="追加餐费积分" type="number" min="1" max="10000" required placeholder="经双方约定后追加"><button class="btn ghost">锁定追加预算</button></div></form>`,
+      );
+    if (
+      (t.isPublisher || t.isRunner) &&
+      t.runnerId &&
+      !ended(t) &&
+      t.status !== "disputed" &&
+      t.step !== 1 &&
+      (t.late || t.status === "negotiating")
+    )
+      a.push(
+        `<div class="panel nego"><h3>超时结算协商</h3><p>双方同意后才结算；也可恢复配送或申报争议。</p>${t.negotiation ? `<p>当前方案：跑腿费 ${t.negotiation.labor}，餐费 ${t.negotiation.meal} 积分。</p>${t.negotiation.by !== u.id ? button("agree", "同意方案并结算") : ""}${button("resume", "暂不结算，恢复配送", true)}` : ""}<form class="form" data-form="propose"><div class="grid2">${input("labor", "给接单者的跑腿费", t.negotiation?.labor ?? t.reward, `type="number" min="0" max="${t.reward}" required`)}${input("meal", "实际餐费报销", t.negotiation?.meal ?? t.mealActual, `type="number" min="0" max="${t.mealActual}" required`)}</div><button class="btn ghost">提出结算方案</button></form></div>`,
+      );
+    if (t.isParty && t.runnerId && !ended(t) && t.status !== "disputed")
+      a.push(
+        `<details class="panel"><summary>餐品异常、无人取餐或其他争议</summary><form class="form" data-form="dispute">${select("kind", "异常类型", C.ISSUES, "missing")}<label>情况说明<textarea name="detail" maxlength="800" required placeholder="先说明已尝试的补救、照片或交接记录；不自动认定责任"></textarea></label>${fileField("photo", "补充证据（选填）")}<button class="btn ghost">申报异常，暂停本段结算</button></form></details>`,
+      );
+    if (t.status === "disputed")
+      a.push(
+        '<div class="banner">本段积分保持锁定，等待人工核实。可继续通过聊天补充情况。</div>',
+      );
+    if (!t.isPublisher || t.runnerId)
+      a.push(
+        '<details class="panel"><summary>投诉 / 举报</summary><form class="form" data-form="report"><label>说明<textarea name="detail" maxlength="800" required placeholder="请提供可核实的情况；举报不会自动封禁"></textarea></label><button class="btn ghost">提交人工审核</button></form></details>',
+      );
+    if (
+      t.status === "completed" &&
+      (t.isPublisher || t.isRunner) &&
+      !t.reviews.some((r) => r.from === u.id)
+    )
+      a.push(
+        `<form class="form panel" data-form="review"><h3>评价这次配送</h3>${select("rating", "评分", { 5: "5 · 很满意", 4: "4 · 满意", 3: "3 · 一般", 2: "2 · 有待改善", 1: "1 · 不满意" }, 5)}<label>评价<textarea name="text" maxlength="300" placeholder="请勿填写手机号或其他私人信息"></textarea></label><button class="btn ghost">提交评价</button></form>`,
+      );
+    return a.join("");
+  }
+  pages.task = (id) => {
+    const t = S.task(id),
+      u = S.me();
+    if (!t)
+      return `<section class="page">${empty('没有找到这条任务。<a href="#/tasks">返回大厅</a>')}</section>`;
+    const p = t.private;
+    const privateRows = Object.entries({
+      room: "目的房号",
+      locker: "柜号 / 格口",
+      credential: "取餐凭证",
+      phoneTail: "手机尾号",
+      phoneFull: "完整手机号",
+    }).filter(([k]) => p[k]);
+    return `<section class="page detail"><a class="back" href="#/tasks">任务大厅</a><div class="detail-head"><div class="eyebrow">${C.SERVICES[t.service]} · #${t.shortId}${t.step ? " · 两步接力第 " + t.step + " 段" : ""}</div>${route(t.type, "lg")}<div class="detail-title"><h2>${where(t)}</h2><div class="reward big"><span class="coin"></span>${t.reward}<small>跑腿费</small></div></div><div class="facts">${badge(t)}<span>发布者 ${esc(t.publisherName)}</span>${t.runnerName ? `<span>接单者 ${esc(t.runnerName)}</span>` : ""}<span>每段限时 ${t.limitMin} 分钟</span>${t.deadline && !t.arrivedAt && !ended(t) ? `<span class="timer" data-deadline="${t.deadline}"></span>` : ""}</div>${t.note ? `<p>${esc(t.note)}</p>` : ""}${t.relatedId ? `<div class="relay-summary"><a href="#/task/${t.relatedId}">查看另一段任务 →</a><p>交接地点：${esc(t.handoffPlace)}<br>约定时间：${esc(t.handoffTime)}</p></div>` : ""}</div><div class="detail-body"><div class="col">${privateRows.length ? `<div class="panel credentials"><h3>本单必要凭证</h3><dl>${privateRows.map(([k, l]) => `<dt>${l}</dt><dd>${esc(p[k])}</dd>`).join("")}</dl><p class="note">只用于本单履约；结束后关闭接单者查看权限。</p></div>` : ""}<div class="panel"><h3>交接约定</h3><p>${C.HANDOFFS[t.handoff]} · 等待 ${t.waitMin} 分钟</p><p>${esc(t.waitAgreement)}</p>${t.storageAllowed ? `<p>允许暂存于：${esc(t.storageLocation)}（仍需领取确认）</p>` : '<p class="note">未授权暂存；无人接餐时请联系双方。</p>'}${t.mealBudget ? `<p>单独锁定餐费预算 <b>${t.mealBudget}</b> 分；已记录实际餐费 <b>${t.mealActual}</b> 分。</p>` : ""}</div>${orderActions(t, u)}${t.settlement ? `<div class="panel"><h3>本段结算</h3><p>跑腿费 ${t.settlement.labor} 分 · 餐费 ${t.settlement.meal} 分<br>已退还 ${t.settlement.refund} 分</p></div>` : ""}${photosHtml(t)}</div><div class="col">${t.isParty || (u.role === "admin" && t.status === "disputed") ? `<div class="chat" id="chat">${chatHtml(t, u)}</div>` : '<div class="panel"><h3>匹配后再沟通</h3><p class="muted">接单后开放临时聊天及必要取餐凭证。</p></div>'}${t.timeline ? `<div class="panel"><h3>履约记录</h3><ol class="timeline">${t.timeline.map((e) => `<li><span>${esc(e.text)}</span><time>${fmt(e.ts)}</time></li>`).join("")}</ol></div>` : ""}${t.reviews.length ? `<div class="panel"><h3>订单评价</h3>${t.reviews.map((r) => `<p><b>${esc(r.name)} · ${r.rating}/5</b><br>${esc(r.text)}</p>`).join("")}</div>` : ""}${ended(t) ? '<p class="note">凭证仅保留至订单结束后 7 天；接单者的私人凭证查看权限已经关闭。</p>' : ""}</div></div></section>`;
   };
+  pages.mine = () => {
+    const all = S.listTasks();
+    return `<section class="page"><h2>我的任务</h2>${[
+      ["我发布的", (t) => t.isPublisher],
+      ["我接的", (t) => t.isRunner],
+      [
+        "我代收 / 参与接力的",
+        (t) => t.isParty && !t.isPublisher && !t.isRunner,
+      ],
+    ]
+      .map(
+        ([label, pred]) =>
+          `<h3 class="sub">${label}</h3><div class="list">${all.filter(pred).map(taskRow).join("") || empty("暂无任务")}</div>`,
+      )
+      .join("")}</section>`;
+  };
+  function caseSummary(c) {
+    return `<div class="case-item"><div class="facts"><b>${{ order: "订单异常", report: "投诉举报", appeal: "账号申诉" }[c.type]}</b><span class="tag">${c.status === "open" ? "待审核" : "已处理"}</span>${c.taskId ? `<a href="#/task/${c.taskId}">查看订单</a>` : ""}</div><p>${esc(c.detail)}</p>${c.resolution ? `<p class="review-result">处理结果：${esc(c.resolution)}</p>` : ""}<small class="muted">${fmt(c.createdAt)}</small></div>`;
+  }
+  pages.notifications = () =>
+    `<section class="page narrow"><div class="head"><h2>订单消息</h2>${button("read-notices", "全部已读", true)}</div><div class="notice-list">${
+      S.notices()
+        .map(
+          (n) =>
+            `<a class="notice ${n.read ? "" : "unread"}" href="#/${n.taskId ? "task/" + n.taskId : "me"}"><p>${esc(n.text)}</p><time>${fmt(n.ts)}</time></a>`,
+        )
+        .join("") || empty("暂无消息。到达提醒和订单变化会显示在这里。")
+    }</div></section>`;
 
   pages.me = () => {
-    const u = S.me();
-    const opt = (arr, cur) => arr.map((x) => `<option ${String(x) === String(cur) ? 'selected' : ''}>${esc(x)}</option>`).join('');
-    const floors = Array.from({ length: C.MAX_FLOOR }, (_, i) => i + 1);
-    const others = S.demoUsers().filter((x) => x.id !== u.id);
-    return `<section class="page me">
-      <div class="col">
-        <h2>我的</h2>
-        <p class="muted">${esc(u.email)}${u.banned ? ` · <b class="danger">已封禁：${esc(u.banReason)}</b>` : ''}</p>
-        <form data-form="profile" class="form">
-          <label>昵称<input name="nickname" maxlength="16" value="${esc(u.nickname)}"></label>
-          <div class="grid2">
-            <label>宿舍楼<select name="building"><option value="">请选择</option>${opt(C.BUILDINGS, u.building)}</select></label>
-            <label>楼层<select name="floor"><option value="">请选择</option>${opt(floors, u.floor)}</select></label>
-          </div>
-          <p class="note">只需要宿舍楼和楼层，用来判断谁能接“送到门口”的任务。门牌号在发布任务时填写。</p>
-          <button class="btn">保存</button>
-        </form>
-
-        <h3 class="sub">积分</h3>
-        <div class="wallet">
-          <div><span class="big-num">${S.total(u)}</span><small>总积分</small></div>
-          <div><span class="num">${u.bonus}</span><small>赠送（不可提现）</small></div>
-          <div><span class="num">${u.cash}</span><small>可提现</small></div>
-        </div>
-        <form data-form="recharge" class="inline"><input name="yuan" type="number" min="1" placeholder="充值金额（元）"><button class="btn ghost">充值</button></form>
-        <form data-form="withdraw" class="inline"><input name="points" type="number" min="${C.POINTS_PER_YUAN}" step="${C.POINTS_PER_YUAN}" placeholder="提现积分（${C.POINTS_PER_YUAN} 积分 = 1 元）"><button class="btn ghost">提现</button></form>
-
-        <h3 class="sub">邀请同学</h3>
-        <p>你的邀请码 <b class="code">${u.inviteCode}</b>，已邀请 ${u.invitedCount} 人。每满 ${C.INVITE_BATCH} 人奖励 ${C.INVITE_REWARD} 积分，还差 ${C.INVITE_BATCH - (u.invitedCount % C.INVITE_BATCH)} 人。</p>
-      </div>
-      <div class="col">
-        <h3 class="sub">积分明细</h3>
-        <div class="ledger">${S.ledger().slice(0, 40).map((l) => `<div><span>${esc(l.note)}<small>${fmtTime(l.ts)}</small></span><b class="${l.delta > 0 ? 'plus' : 'minus'}">${l.delta > 0 ? '+' : ''}${l.delta}</b></div>`).join('') || '<div class="empty">暂无记录</div>'}</div>
-
-        <div class="demo">
-          <h3>演示工具</h3>
-          <p class="note">演示版的数据只存在这台电脑的浏览器里。每个浏览器标签页可以登录不同账号，开两个标签页就能模拟发布者和接单人互相聊天。</p>
-          <div class="row">
-            <button class="btn ghost small" data-act="seed">加载演示用户和任务</button>
-            <button class="btn ghost small" data-act="logout">退出登录</button>
-            <button class="btn ghost small danger" data-act="reset">清空所有演示数据</button>
-          </div>
-          ${others.length ? `<label>切换到其他账号<select data-act-change="switch"><option value="">选择账号</option>${others.map((x) => `<option value="${x.id}">${esc(x.nickname)}（${esc(x.building || '未填楼')} ${x.floor || ''}${x.floor ? '层' : ''}）</option>`).join('')}</select></label>` : ''}
-        </div>
-      </div>
-    </section>`;
+    const u = S.me(),
+      w = S.wallet(),
+      others = S.demoUsers().filter((x) => x.id !== u.id);
+    return `<section class="page me"><div class="col"><div class="eyebrow">个人中心 / 测试账户</div><h2>${esc(u.nickname)}</h2><p class="muted">${esc(u.email)}${u.role === "admin" ? " · 审核员" : ""}</p>${u.banned || u.restrictedUntil > Date.now() ? `<div class="banner">账号限制：${esc(u.banReason)}${u.restrictedUntil > Date.now() ? "<br>接单限制至 " + fmt(u.restrictedUntil) : ""}。可在下方申诉。</div>` : ""}<form class="form" data-form="profile">${input("nickname", "昵称", u.nickname, 'maxlength="16"')}<div class="grid2">${select("building", "宿舍楼", { "": "请选择", ...Object.fromEntries(C.BUILDINGS.map((x) => [x, x])) }, u.building)}${select("floor", "楼层", { "": "请选择", ...Object.fromEntries(Array.from({ length: C.MAX_FLOOR }, (_, i) => [i + 1, i + 1 + " 层"])) }, u.floor)}</div>${checkbox("accessConfirmed", "我确认符合所在宿舍区域的出入要求，不借接单进入受限区域", u.accessConfirmed)}<p class="note">送到门口暂按同楼同层匹配；房号只在订单内提供。</p><button class="btn">保存资料</button></form><h3 class="sub">测试积分账户</h3><div class="wallet"><div><span class="big-num">${w.available}</span><small>可支付任务</small></div><div><span class="num">${w.locked}</span><small>订单已锁定</small></div></div><div class="balances"><div><b>${w.topup}</b><span>充值余额</span></div><div><b>${w.earnings}</b><span>接单收益 / 餐费报销</span></div><div><b>${w.bonus}</b><span>活动赠分</span></div></div><p class="note">赠分不用于支付可提现报酬，不能转账、提现或退款换现金。全部数值没有现金价值。</p><form data-form="recharge" class="form compact">${input("yuan", "模拟充值金额（1 元参考金额 = 10 测试积分）", 20, 'type="number" min="1" max="1000" required')}<button class="btn ghost">添加测试充值积分（不扣款）</button></form><div class="grid2"><form data-form="withdraw" class="form compact">${input("points", "接单收益模拟提现积分", 10, 'type="number" min="10" step="10" required')}<button class="btn ghost">模拟提现（不打款）</button></form><form data-form="refund-topup" class="form compact">${input("points", "未用充值余额退款积分", 10, 'type="number" min="10" step="10" required')}<button class="btn ghost">模拟原路退款</button></form></div><h3 class="sub">邀请同学</h3><p>邀请码 <b class="code">${u.inviteCode}</b> · 已邀请 ${u.invitedCount} 人。</p><p class="note">测试参数：注册赠 ${C.SIGNUP_BONUS}，每邀请 ${C.INVITE_BATCH} 人赠 ${C.INVITE_REWARD} 活动积分；正式额度待试点确定。</p><h3 class="sub">申诉与反馈</h3><form class="form" data-form="appeal"><label>申诉说明<textarea name="detail" maxlength="800" required placeholder="说明账号限制或处理结果需要复核的原因"></textarea></label><button class="btn ghost">提交人工复核</button></form></div><div class="col"><h3 class="sub">积分流水</h3><div class="ledger">${
+      S.ledger()
+        .slice(0, 80)
+        .map(
+          (l) =>
+            `<div><span>${esc(l.note)}<small>${{ topup: "充值余额", earnings: "接单收益", bonus: "活动赠分" }[l.bucket]} · ${fmt(l.ts)}</small></span><b class="${l.delta > 0 ? "plus" : "minus"}">${l.delta > 0 ? "+" : ""}${l.delta}</b></div>`,
+        )
+        .join("") || empty("暂无流水")
+    }</div><h3 class="sub">异常、投诉与申诉记录</h3><div class="panel">${S.cases().map(caseSummary).join("") || '<p class="muted">暂无记录</p>'}</div><div class="demo"><h3>${A.real ? "数据与账户" : "演示工具"}</h3><p class="note">${A.real ? "资料、订单、消息与流水保存在服务器，换设备登录仍可查看。订单动态会自动更新，清除浏览器数据不会删除服务器记录。" : "静态演示数据存在当前浏览器，两个标签页可切换身份体验流程。"}</p><div class="row">${!A.real ? button("seed", "加载演示任务与审核员", true) : ""}${button("export", "导出我的记录", true)}${button("logout", "退出登录", true)}${!A.real ? button("reset", "清空新版演示数据", true) : ""}</div>${others.length ? `<label>切换演示身份<select data-switch><option value="">选择账号</option>${others.map((x) => `<option value="${x.id}">${esc(x.nickname)} · ${esc(x.building)} ${x.floor} 层${x.role === "admin" ? "（审核员）" : ""}</option>`).join("")}</select></label>` : ""}${u.role === "admin" ? '<a class="btn" href="#/admin">进入试点管理</a>' : ""}</div></div></section>`;
   };
+  function adminCase(c) {
+    if (c.status !== "open")
+      return `<div class="panel">${caseSummary(c)}</div>`;
+    const t = c.taskId ? S.task(c.taskId) : null;
+    const actions =
+      c.type === "order"
+        ? { resume: "核实后恢复履约", settle: "分段结算 / 退款" }
+        : c.type === "report"
+          ? { dismiss: "证据不足 / 驳回", restrict: "核实违规，限制账号" }
+          : { dismiss: "维持原处理", restore: "申诉成立，解除限制" };
+    return `<section class="panel">${caseSummary(c)}${c.evidence ? `<figure class="photo"><img src="${esc(c.evidence.data)}" alt="申报证据"></figure>` : ""}<form class="form" data-form="resolve" data-case="${c.id}">${select("action", "处理方式", actions)}${c.type === "order" ? `<div class="grid2">${input("labor", `本段跑腿费（上限 ${t.reward}）`, t.reward, `type="number" min="0" max="${t.reward}" required`)}${input("meal", `核实餐费 / 本段预算内补偿（上限 ${t.mealBudget}）`, t.mealActual, `type="number" min="0" max="${t.mealBudget}" required`)}</div><p class="note">以上金额仅用于“分段结算”。不划扣其他订单或账户余额；超出冻结金额的赔偿需另行协商。</p>${checkbox("fulfilled", "已经核实本段履约完成（否则以取消状态结束）")}${t.step === 1 ? checkbox("handoffVerified", "已根据双方记录核实两段确实交接，继续开放第二段；未交接则退还未履约第二段的费用") : ""}${checkbox("verifiedBreach", "证据已核实：记录本段接单者一次失约（不自动扣款）")}` : ""}<label>核实依据与处理说明<textarea name="resolution" maxlength="800" required placeholder="记录双方说明、补救、照片与交接记录；证据不足不认定责任"></textarea></label><button class="btn">保存审核结果</button></form></section>`;
+  }
+  pages.admin = () => {
+    if (S.me().role !== "admin")
+      return `<section class="page">${empty("仅管理员可以进入试点管理。")}</section>`;
+    const m = S.metrics(),
+      cases = S.cases(),
+      rate = (a, b) => (b ? Math.round((a / b) * 100) + "%" : "—");
+    const stats = [
+      ["任务段数", m.total],
+      ["已结算", m.completed],
+      ["匹配率", rate(m.matched, m.total)],
+      ["平均配送", m.averageMinutes + " 分钟"],
+      ["超时段数", m.late],
+      ["异常申报", m.disputes],
+      ["无人收餐申报", m.absent],
+      ["取错 / 送反申报", m.wrong],
+      ["暂存段数", m.stored],
+      ["已付跑腿费", m.laborPaid + " 分"],
+      ["重复下单者", m.repeatPublishers],
+    ];
+    return `<section class="page"><div class="eyebrow">${A.real ? "服务器记录 · 人工审核" : "本地模拟 · 人工核实流程"}</div><h2>试点管理</h2><p class="muted">统计按任务段计算，两步接力计两段。${A.real ? "审核身份由服务器授权，操作和证据接收时间由服务器记录。" : "静态模式只验证审核流程。"}</p><div class="stats">${stats.map(([l, v]) => `<div><b>${v}</b><span>${l}</span></div>`).join("")}</div><h3 class="sub">待处理 ${cases.filter((c) => c.status === "open").length} 项</h3><div class="case-grid">${
+      cases
+        .filter((c) => c.status === "open")
+        .map(adminCase)
+        .join("") || empty("暂无待审核记录")
+    }</div><h3 class="sub">处理记录</h3><div class="case-grid">${
+      cases
+        .filter((c) => c.status === "resolved")
+        .map(adminCase)
+        .join("") || empty("暂无处理记录")
+    }</div></section>`;
+  };
+  pages.rules = () =>
+    `<section class="page narrow prose"><h2>配送与测试规则</h2><h3>先用测试积分跑通流程</h3><p>所有积分都没有现金价值。充值、退款、提现不会发生资金流动。充值余额、接单收益和活动赠分独立记账，赠分不能支付报酬或转为收益。</p><h3>两段提前匹配</h3><p>接力需要两位不同的同学，先约定时间地点并匹配齐，再开始取餐。第二位接单者确认楼下交接后，首段结算、第二段开始计时。每人最多同时接 2 段。</p><h3>符合门禁要求再上楼</h3><p>送到门口暂按同楼同层匹配，并要求接单者确认具有进入权限；填写资料不等于学校认证，不借接单进入受限区域。</p><h3>核验、到达、交接与确认</h3><p>逐单核对商家、袋数和编号，不拆封餐品。到达前提醒，到了再等待 3—5 分钟。照片只是辅助证据，需收餐人或指定代收人确认才结算。</p><h3>允许暂存才暂存</h3><p>只有事前同意且宿舍允许的地点可以暂存。等待结束、拍照后保持“暂存待领”，不会自动签收。没有允许地点时，联系双方协调，不随意放在楼道。</p><h3>餐费单独结算</h3><p>食堂代买先锁定餐费预算，实际金额附凭证记录。超预算请下单者先追加。跑腿费与餐费分别结算，多余预算原路退回。</p><h3>异常先补救，再核实</h3><p>柜内无餐、错漏餐、丢餐、错送或失联时申报异常，暂停本段结算。管理员核实后可恢复配送或按段退款、结算；不凭单张照片自动判责，不划扣其他订单资金。</p><h3>举报、限制与申诉</h3><p>举报不会自动封禁。仅经人工核实记录失约；7 天内 3 次可限制接单 7 天。账号受限仍可履行现有任务、查看处理说明并申诉，不自动扣除 20 积分。</p><h3>凭证和时间的边界</h3><p>大厅不显示房号、取餐码、完整手机号和照片。${A.real ? "订单结束后收回接单者的私人凭证查看权限，历史订单和凭证继续保存在服务器，不因浏览器清理或七天到期而删除。服务器按身份提供可见记录。" : "静态演示在当前浏览器保存记录，结束 7 天后清理私人字段；请勿填写真实敏感信息。"}</p><p>水印显示订单编号、阶段、本机时间和来源。上传照片标记为上传，站内相机标记为相机；${A.real ? "服务器另行记录收到照片和每次操作的时间。登录、订单权限和同时接单由服务器校验；真实支付仍未开通。" : "静态演示中的本机时间和身份仅用于测试。"}</p></section>`;
 
-  // ---------- 渲染 ----------
-  let lastSig = '';
   function signature() {
-    const [, page, id] = location.hash.split('/');
-    if (page === 'task') { const t = S.task(id); return t ? JSON.stringify([t.status, t.runnerId, t.chatId, t.negotiation, t.photo ? 1 : 0]) : 'none'; }
-    if (page === 'tasks' || page === 'mine') return JSON.stringify(S.listTasks().map((t) => [t.id, t.status]));
-    return '';
-  }
-
-  function render() {
-    const [, page = '', id] = location.hash.split('/');
+    const [, page, id] = location.hash.split("/");
     const u = S.me();
-    const publicPages = ['', 'login', 'rules'];
-    if (!publicPages.includes(page) && !u) return go('#/login');
-    if (page === 'login' && u) return go('#/tasks');
-    const fn = pages[page]; if (!fn) return go('#/');
-    topbar();
-    view.innerHTML = fn(id);
-    lastSig = signature();
-    if (page === 'publish') syncPublishForm();
-    const msgs = $('#msgs'); if (msgs) msgs.scrollTop = msgs.scrollHeight;
-    tick();
-  }
-
-  function refreshChat() {
-    const box = $('#chat'); if (!box) return;
-    const id = location.hash.split('/')[2]; const t = S.task(id); if (!t) return;
-    const input = $('#chat-text'); const val = input ? input.value : ''; const focused = document.activeElement === input;
-    const msgs = $('#msgs'); const atBottom = !msgs || msgs.scrollHeight - msgs.scrollTop - msgs.clientHeight < 40;
-    box.innerHTML = chatHtml(t, S.me());
-    const ni = $('#chat-text'); if (ni) { ni.value = val; if (focused) ni.focus(); }
-    const nm = $('#msgs'); if (nm && atBottom) nm.scrollTop = nm.scrollHeight;
-  }
-
-  function tick() {
-    document.querySelectorAll('[data-deadline]').forEach((el) => {
-      el.textContent = countdown(Number(el.dataset.deadline));
-      el.classList.toggle('late', Number(el.dataset.deadline) < Date.now());
-    });
-  }
-
-  // 定时检查：倒计时、超时状态、其他标签页的变化
-  let lastChatLen = -1;
-  setInterval(() => {
-    tick();
-    const sig = signature();
-    if (sig && sig !== lastSig) { render(); return; }
-    const [, page, id] = location.hash.split('/');
-    if (page === 'task') {
-      const len = S.messages(id).length;
-      if (len !== lastChatLen) { lastChatLen = len; refreshChat(); }
+    let phase = "";
+    if (page === "task") {
+      const t = S.task(id);
+      phase = t
+        ? [t.status, t.late, !!(t.waitUntil && Date.now() >= t.waitUntil)].join(
+            ":",
+          )
+        : "none";
     }
-  }, 1000);
-  window.addEventListener('storage', (e) => { if (e.key === S.KEY) topbar(); });
-  window.addEventListener('hashchange', () => { lastChatLen = -1; render(); view.focus({ preventScroll: true }); window.scrollTo(0, 0); });
-
-  // ---------- 交互 ----------
-  function compressImage(file) {
-    return new Promise((resolve, reject) => {
-      if (!file || !file.type.startsWith('image/')) return reject(new Error('请选择一张图片'));
-      const img = new Image(); const url = URL.createObjectURL(file);
-      img.onload = () => {
-        const max = 900, k = Math.min(1, max / Math.max(img.width, img.height));
-        const c = document.createElement('canvas'); c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
-        c.getContext('2d').drawImage(img, 0, 0, c.width, c.height); URL.revokeObjectURL(url);
-        resolve(c.toDataURL('image/jpeg', 0.72));
-      };
-      img.onerror = () => {
-        URL.revokeObjectURL(url);
-        reject(new Error('图片读取失败，换一张试试'));
-      };
-      img.src = url;
-    });
+    return [u?.id, S.revision(), phase].join("|");
   }
-
-  const taskId = () => location.hash.split('/')[2];
-  const actions = {
-    'send-code': () => {
-      const email = $('form[data-form="login"]').email.value;
-      const code = S.sendCode(email);
-      toast(`演示环境：验证码 ${code}（真实环境会发到 ${email}）`, 'long');
-      $('form[data-form="login"]').code.value = code;
-    },
-    filter: (el) => { filter = el.dataset.v; render(); },
-    accept: () => { S.accept(taskId()); toast('已接单，开始计时'); render(); },
-    cancel: () => { if (confirm('撤回后积分会退还给你，确定撤回吗？')) { S.cancel(taskId()); toast('已撤回，积分已退还'); render(); } },
-    confirm: () => { S.confirm(taskId()); toast('已确认收货，积分已支付'); render(); },
-    agree: () => { S.acceptProposal(taskId()); toast('已同意，积分已结算'); render(); },
-    abandon: () => { if (confirm(`接单人将被扣 ${C.ABANDON_PENALTY} 积分，任务重新开放。确定吗？`)) { S.abandon(taskId()); toast('任务已重新开放'); render(); } },
-    report: () => { if (confirm('确定这条任务包含违法信息吗？')) { const removed = S.report(taskId()); toast(removed ? '举报已生效，任务已下架' : '已举报，感谢反馈'); render(); } },
-    seed: () => { S.seedDemo(); toast('已加载演示数据，可以在下方切换账号体验'); render(); },
-    logout: () => { S.logout(); go('#/'); },
-    reset: () => { if (confirm('将清空本浏览器里的所有演示数据，确定吗？')) { S.resetAll(); go('#/'); } }
-  };
-
-  const forms = {
-    login: (f) => { const { isNew } = S.login(f.email.value, f.code.value, f.invite.value); toast(isNew ? `注册成功，送你 ${C.SIGNUP_BONUS} 积分。先填写宿舍楼吧` : '欢迎回来'); go(isNew ? '#/me' : '#/tasks'); },
-    publish: (f) => {
-      const data = Object.fromEntries(new FormData(f));
-      const t = S.publish(data); toast('已发布悬赏'); go('#/task/' + t.id);
-    },
-    deliver: async (f) => {
-      const id = taskId();
-      const task = S.task(id);
-      const runnerId = S.me()?.id;
-      const url = await compressImage(f.photo.files[0]);
-      const current = S.task(id);
-      if (!f.isConnected || taskId() !== id || !current || current.acceptedAt !== task?.acceptedAt ||
-          current.runnerId !== runnerId || S.me()?.id !== runnerId) {
-        throw new Error('任务或接单人已变更，请重新选择送达照片');
+  function tick() {
+    const sendButton = $('[data-act="send-code"]');
+    if (sendButton) {
+      const remaining = Math.max(0, Math.ceil((resendAt - Date.now()) / 1000));
+      sendButton.disabled = sendingCode || remaining > 0;
+      sendButton.textContent = sendingCode
+        ? "发送中…"
+        : remaining
+          ? remaining + " 秒后重发"
+          : "获取验证码";
+    }
+    document.querySelectorAll("[data-deadline],[data-wait]").forEach((el) => {
+      const ms = Number(el.dataset.deadline || el.dataset.wait) - Date.now();
+      el.textContent =
+        ms > 0
+          ? `剩余 ${Math.floor(ms / 60000)}:${String(Math.floor((ms % 60000) / 1000)).padStart(2, "0")}`
+          : el.dataset.wait
+            ? "约定等待已结束"
+            : "配送时限已过";
+      el.classList.toggle("late", ms <= 0);
+    });
+    document
+      .querySelectorAll("[data-store-after]")
+      .forEach(
+        (el) => (el.disabled = Date.now() < Number(el.dataset.storeAfter)),
+      );
+  }
+  function render() {
+    const [, page = "", id] = location.hash.split("/"),
+      u = S.me();
+    if (!["", "login", "rules", "tasks"].includes(page) && !u) {
+      sessionStorage.setItem(nextKey, location.hash);
+      return go("#/login");
+    }
+    if (page === "") sessionStorage.removeItem(nextKey);
+    if (page === "login" && u) return go("#/tasks");
+    if (!pages[page]) return go("#/");
+    const isLogin = page === "login";
+    document.body.classList.toggle("home-page", page === "");
+    document.body.classList.toggle("auth-page", isLogin);
+    topbar();
+    $("#topbar").hidden = isLogin;
+    view.innerHTML =
+      '<div id="remote-update" class="refreshbar" hidden>订单有新变化，已保留你正在填写的内容。<button type="button" class="link" data-act="refresh">刷新当前页面</button></div>' +
+      pages[page](id);
+    dirty = false;
+    lastSignature = signature();
+    if (page === "publish") {
+      const f = $('form[data-form="publish"]');
+      if (f && ["takeout", "canteen_buy", "up"].includes(id)) {
+        f.elements.service.value = id === "canteen_buy" ? id : "takeout";
+        f.elements.type.value = id === "up" ? "3" : "2";
+        if (id === "canteen_buy") f.elements.pickup.value = "农园食堂";
       }
-      S.deliver(id, url); toast('已标记送达，等待发布者确认'); render();
+      syncPublish();
+    }
+    tick();
+    const msgs = $("#msgs");
+    if (msgs) msgs.scrollTop = msgs.scrollHeight;
+  }
+  const formData = (f) => Object.fromEntries(new FormData(f));
+  async function readPhoto(f, name, info) {
+    const control = f.elements.namedItem(name);
+    return control && !control.disabled
+      ? M.fromFile(control.files?.[0], info)
+      : null;
+  }
+  const actions = {
+    "send-code": async (el) => {
+      const f = $('form[data-form="login"]');
+      sendingCode = true;
+      el.disabled = true;
+      el.textContent = "发送中…";
+      try {
+        const result = await A.sendCode(f.elements.email.value);
+        if (result.demo) {
+          f.elements.code.value = result.code;
+          toast("演示验证码：" + result.code + "（未发送邮件）");
+        } else {
+          f.elements.code.value = "";
+          resendAt = Date.now() + result.retryAfter * 1000;
+          toast("验证码邮件已提交发送，请查看收件箱或垃圾邮件");
+          f.elements.code.focus();
+        }
+      } catch (error) {
+        if (error.retryAfter) resendAt = Date.now() + error.retryAfter * 1000;
+        throw error;
+      } finally {
+        sendingCode = false;
+        tick();
+      }
     },
-    propose: (f) => { S.propose(taskId(), f.amount.value); toast('方案已发送给对方'); render(); },
-    chat: (f) => { S.sendMessage(taskId(), f.text.value); f.text.value = ''; lastChatLen = -1; refreshChat(); },
-    profile: (f) => { S.updateProfile(Object.fromEntries(new FormData(f))); toast('已保存'); render(); },
-    recharge: (f) => { const p = S.recharge(f.yuan.value); toast(`充值成功，获得 ${p} 积分（演示环境未真实扣款）`); render(); },
-    withdraw: (f) => { const y = S.withdraw(f.points.value); toast(`已提现 ${y} 元（演示环境未真实打款）`); render(); }
+    "home-filter": async (el) => {
+      homeFilter = el.dataset.value;
+    },
+    filter: async (el) => {
+      filter = el.dataset.value;
+    },
+    refresh: async () => { await S.refresh?.(); },
+    accept: async () => {
+      await S.accept(taskId());
+      toast("已接单，请按订单步骤履约");
+    },
+    cancel: async () => {
+      if (
+        confirm(
+          "尚未履约的任务将取消并退回锁定积分；接力尚未开始时两段一并取消。确定吗？",
+        )
+      ) {
+        await S.cancel(taskId());
+        toast("已取消，冻结积分已退回");
+      }
+    },
+    abandon: async () => {
+      if (
+        confirm(
+          "仅能退出尚未履约的任务，不自动扣罚。已有取餐或交接时请申报异常。确定退出吗？",
+        )
+      ) {
+        await S.abandon(taskId());
+        toast("已退出，重新开放匹配");
+      }
+    },
+    start: async () => {
+      await S.startDelivery(taskId());
+      toast("已开始配送");
+    },
+    notify: async () => {
+      await S.notifyArrival(taskId());
+      toast("已发送站内到达提醒");
+    },
+    arrive: async () => {
+      await S.arrive(taskId());
+      toast("已到达，开始等待交接");
+    },
+    deliver: async () => {
+      const id = taskId(),
+        t = S.task(id),
+        p = await M.capture(t.shortId, t.step === 1 ? "楼下交接" : "最终交付");
+      if (p) {
+        await S.deliver(id, p);
+        toast("已提交凭证，等待实际收餐人确认");
+      }
+    },
+    store: async () => {
+      const id = taskId(),
+        t = S.task(id),
+        p = await M.capture(t.shortId, "授权暂存");
+      if (p) {
+        await S.deliver(id, p, true);
+        toast("已暂存，保持待领取状态");
+      }
+    },
+    confirm: async () => {
+      if (confirm("请确认你已实际收到本单餐品。确认后将结算该段积分。")) {
+        await S.confirm(taskId());
+        toast("已确认交接并结算");
+      }
+    },
+    agree: async () => {
+      if (confirm("确定同意当前方案并结算本段积分吗？")) {
+        await S.acceptProposal(taskId());
+        toast("双方已同意，完成结算");
+      }
+    },
+    resume: async () => {
+      await S.resumeNegotiation(taskId());
+      toast("已恢复配送流程");
+    },
+    seed: async () => toast(await S.seedDemo()),
+    logout: async () => {
+      await A.logout();
+      sessionStorage.removeItem(nextKey);
+      go("#/");
+    },
+    reset: async () => {
+      if (
+        confirm(
+          "只清空 v2 的所有演示用户、任务、照片与流水，旧版 v1 数据保留。确定吗？",
+        )
+      ) {
+        await S.resetAll();
+        go("#/");
+      }
+    },
+    "read-notices": async () => {
+      await S.readNotices();
+      toast("已标记已读");
+    },
+    export: async () => {
+      const data = await S.exportMine(),
+        url = URL.createObjectURL(
+          new Blob([data], { type: "application/json" }),
+        ),
+        a = document.createElement("a");
+      a.href = url;
+      a.download = "lanlewa-records.json";
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      toast("已导出当前身份可见的测试记录");
+    },
   };
-
-  document.addEventListener('click', (e) => {
-    const el = e.target.closest('[data-act]'); if (!el) return;
-    e.preventDefault(); guard(actions[el.dataset.act])(el);
-  });
-  document.addEventListener('submit', async (e) => {
-    const f = e.target.closest('form[data-form]'); if (!f) return;
+  const forms = {
+    login: async (f) => {
+      const d = formData(f),
+        r = await A.login(d.email, d.code, d.invite);
+      toast(r.isNew ? "注册成功，请填写宿舍资料并添加测试积分" : "欢迎回来");
+      if (r.isNew || !r.user.building) go("#/me");
+      else resumeIntent();
+    },
+    profile: async (f) => {
+      await S.updateProfile(formData(f));
+      toast("资料已保存");
+      if (sessionStorage.getItem(nextKey)) resumeIntent();
+    },
+    publish: async (f) => {
+      const d = formData(f);
+      d.originalPhoto = await readPhoto(f, "originalPhoto");
+      const t = await S.publish(d);
+      toast("已发布并锁定测试积分");
+      go("#/task/" + t.id);
+    },
+    pickup: async (f) => {
+      const id = taskId(),
+        t = S.task(id),
+        d = formData(f);
+      d.photo = await readPhoto(f, "photo", {
+        id: t.shortId,
+        stage: "取餐核验 / 餐费凭证",
+      });
+      await S.pickup(id, d);
+      toast("已核验取餐，请继续配送");
+    },
+    budget: async (f) => {
+      await S.increaseBudget(taskId(), f.elements.points.value);
+      toast("已追加并锁定餐费预算");
+    },
+    propose: async (f) => {
+      const d = formData(f);
+      await S.propose(taskId(), d.labor, d.meal);
+      toast("方案已提出，等待另一方同意");
+    },
+    dispute: async (f) => {
+      const id = taskId(),
+        t = S.task(id),
+        d = formData(f);
+      d.photo = await readPhoto(f, "photo", {
+        id: t.shortId,
+        stage: "异常补充证据",
+      });
+      await S.dispute(id, d);
+      toast("已申报，相关积分暂停结算");
+    },
+    report: async (f) => {
+      await S.report(taskId(), f.elements.detail.value);
+      toast("举报已提交，等待人工核实");
+    },
+    appeal: async (f) => {
+      await S.appeal(f.elements.detail.value);
+      toast("申诉已提交");
+    },
+    resolve: async (f) => {
+      await S.resolveCase(f.dataset.case, formData(f));
+      toast("审核结果已保存");
+    },
+    review: async (f) => {
+      const d = formData(f);
+      await S.review(taskId(), d.rating, d.text);
+      toast("感谢评价");
+    },
+    chat: async (f) => {
+      await S.sendMessage(taskId(), f.elements.text.value);
+      f.reset();
+    },
+    recharge: async (f) =>
+      toast(
+        `已添加 ${await S.recharge(f.elements.yuan.value)} 测试积分，没有实际扣款`,
+      ),
+    withdraw: async (f) =>
+      toast(
+        `模拟提现参考金额 ${await S.withdraw(f.elements.points.value)} 元，没有实际打款`,
+      ),
+    "refund-topup": async (f) =>
+      toast(
+        `模拟退款参考金额 ${await S.refundTopup(f.elements.points.value)} 元，没有实际打款`,
+      ),
+  };
+  document.addEventListener("click", async (e) => {
+    const el = e.target.closest("[data-act]");
+    if (!el) return;
     e.preventDefault();
-    try { await forms[f.dataset.form](f); } catch (err) { toast(err.message, 'err'); }
+    if (busy) return;
+    const act = el.dataset.act;
+    if (!actions[act]) return;
+    busy = true;
+    try {
+      await actions[act](el);
+      if (!["send-code", "export", "logout", "reset"].includes(act)) render();
+      else lastSignature = signature();
+    } catch (err) {
+      toast(err.message, true);
+    } finally {
+      busy = false;
+    }
   });
-  document.addEventListener('change', (e) => {
-    if (e.target.closest('form[data-form="publish"]')) syncPublishForm();
-    if (e.target.matches('[data-act-change="switch"]') && e.target.value) { S.switchTo(e.target.value); toast('已切换账号'); render(); }
-    if (e.target.matches('input[type=file]')) { const s = e.target.nextElementSibling; if (s) s.textContent = e.target.files[0]?.name || '选择送达照片'; }
+  document.addEventListener("submit", async (e) => {
+    const f = e.target.closest("form[data-form]");
+    if (!f) return;
+    e.preventDefault();
+    if (busy) return;
+    busy = true;
+    const submit = f.querySelector('button[type="submit"],button:not([type])');
+    if (submit) submit.disabled = true;
+    try {
+      await forms[f.dataset.form](f);
+      dirty = false;
+      if (!["login", "publish"].includes(f.dataset.form)) render();
+    } catch (err) {
+      toast(err.message, true);
+    } finally {
+      busy = false;
+      if (submit) submit.disabled = false;
+    }
   });
-  document.addEventListener('input', (e) => { if (e.target.closest('form[data-form="publish"]')) syncPublishForm(); });
-
-  render();
+  document.addEventListener("input", (e) => {
+    if (e.target.closest("form")) dirty = true;
+    if (e.target.closest('form[data-form="publish"]')) syncPublish();
+  });
+  document.addEventListener("change", (e) => {
+    if (e.target.matches("[data-switch]") && e.target.value) {
+      if (busy) return;
+      M.close();
+      S.switchTo(e.target.value);
+      dirty = false;
+      render();
+      toast("已切换演示身份");
+    }
+    if (e.target.closest("form")) dirty = true;
+    if (e.target.closest('form[data-form="publish"]')) syncPublish();
+  });
+  window.addEventListener("hashchange", async () => {
+    if (!initialized) return;
+    M.close();
+    dirty = false;
+    try { await loadRoute(); } catch (error) { toast(error.message, true); }
+    view.focus({ preventScroll: true });
+    window.scrollTo(0, 0);
+  });
+  window.addEventListener("storage", (e) => {
+    if (initialized && e.key === S.KEY) topbar();
+  });
+  let syncing = false, nextSync = 0, syncFailed = false;
+  setInterval(async () => {
+    if (!initialized || busy || M.busy() || syncing) return;
+    tick();
+    try {
+      if (A.real && Date.now() >= nextSync) {
+        syncing = true;
+        nextSync = Date.now() + 3000;
+        await S.refresh();
+        syncFailed = false;
+        if (busy || M.busy()) return;
+      }
+      const sig = signature();
+      if (sig !== lastSignature) {
+        topbar();
+        if (dirty) {
+          const b = $("#remote-update");
+          if (b) b.hidden = false;
+        } else render();
+      }
+    } catch (e) {
+      if (!syncFailed) toast(e.message, true);
+      syncFailed = true;
+    } finally { syncing = false; }
+  }, 1000);
+  (async () => {
+    try {
+      await A.restore();
+      await S.refresh?.();
+      initialized = true;
+      render();
+    } catch (e) {
+      view.innerHTML = `<section class="page"><h2>暂时无法打开页面</h2><p>${esc(e.message)}</p><a href="">刷新重试</a></section>`;
+    }
+  })();
 })();

@@ -1,387 +1,1343 @@
-// 数据层（演示版）：用 localStorage 模拟后端。
-// 所有业务规则都集中在这个文件里，将来接入真实后端时，
-// 只需把这些函数改成调用 HTTP 接口，页面代码（app.js）基本不用动。
-(function () {
-  const C = window.CONFIG;
-  const KEY = 'ctr_db_v1';
-  const SESSION = 'ctr_session';
-  const DAY = 86400000;
-
-  const empty = () => ({ users: {}, tasks: {}, messages: {}, ledger: [], codes: {} });
-  const load = () => { try { return JSON.parse(localStorage.getItem(KEY)) || empty(); } catch { return empty(); } };
-  let db = load();
-  const save = () => {
-    try { localStorage.setItem(KEY, JSON.stringify(db)); }
-    catch (e) { throw new Error('浏览器存储空间不足，请在个人页清空演示数据后重试'); }
+// Shared business rules. The Node service supplies transactional storage and verified identity.
+// Static previews retain their separate browser-only demo storage.
+"use strict";
+(function (factory) {
+  if (typeof module === "object" && module.exports) module.exports = factory;
+  else if (window.CONFIG.AUTH_MODE !== "server")
+    window.Store = factory({
+      config: window.CONFIG,
+      storage: localStorage,
+      session: sessionStorage,
+      verifiedEmail: () => window.Auth?.email,
+    });
+})(function ({ config: C, storage: localStorage, session: sessionStorage,
+  verifiedEmail = () => "", clock = Date.now, makeId } = {}) {
+  const KEY = C.AUTH_MODE === "server" ? "ctr_mail_demo_v2" : "ctr_db_v2",
+    SESSION =
+      C.AUTH_MODE === "server" ? "ctr_mail_session_v2" : "ctr_session_v2",
+    DAY = 86400000;
+  const CLOSED = new Set(["completed", "cancelled"]);
+  const blank = () => ({
+    version: 2,
+    revision: 0,
+    users: {},
+    tasks: {},
+    messages: {},
+    ledger: [],
+    codes: {},
+    cases: {},
+    reviews: [],
+    notices: [],
+    seeded: false,
+  });
+  const copy = (x) =>
+    x === undefined ? undefined : JSON.parse(JSON.stringify(x));
+  const now = () => clock();
+  const uid = (p) =>
+    makeId ? makeId(p) : p + now().toString(36) + Math.random().toString(36).slice(2, 10);
+  const fail = (msg) => {
+    throw new Error(msg);
   };
-  const reload = () => { db = load(); };
-  const uid = (p) => p + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
-  const now = () => Date.now();
-  const fail = (msg) => { throw new Error(msg); };
-
-  // ---------- 积分 ----------
-  // bonus：赠送积分（注册、邀请），不可提现；cash：充值与任务收入，可提现
-  const total = (u) => u.bonus + u.cash;
-  function addLedger(userId, delta, note) {
-    db.ledger.unshift({ id: uid('l'), userId, delta, note, ts: now() });
-  }
-  function spend(u, amount) { // 先扣赠送积分，再扣可提现积分
-    const fromBonus = Math.min(Math.max(u.bonus, 0), amount);
-    u.bonus -= fromBonus;
-    u.cash -= amount - fromBonus;
-    return { bonus: fromBonus, cash: amount - fromBonus };
-  }
-  function refund(u, amount, paid) { // 按原路退回：先退可提现部分，再退赠送部分
-    const toCash = Math.min(paid.cash, amount);
-    u.cash += toCash;
-    u.bonus += amount - toCash;
-    paid.cash -= toCash;
-    paid.bonus -= amount - toCash;
-  }
-
-  // ---------- 账号 ----------
-  function me() { reload(); const id = sessionStorage.getItem(SESSION); return id ? db.users[id] || null : null; }
-  function user(id) { return db.users[id] || null; }
-  function requireMe() {
-    const u = me(); if (!u) fail('请先登录');
-    if (u.banned) fail('账号已封禁：' + u.banReason);
-    return u;
-  }
-
-  function sendCode(email) {
-    email = (email || '').trim().toLowerCase();
-    if (!C.EMAIL_RE.test(email)) fail('请输入北大邮箱（@pku.edu.cn 或 @stu.pku.edu.cn）');
-    const code = String(Math.floor(100000 + Math.random() * 900000));
-    db.codes[email] = { code, exp: now() + 10 * 60000 };
-    save();
-    return code; // 演示：直接返回；真实环境应通过邮件发送
-  }
-
-  function login(email, code, inviteCode) {
-    reload();
-    email = (email || '').trim().toLowerCase();
-    const rec = db.codes[email];
-    if (!rec || rec.exp < now() || rec.code !== String(code).trim()) fail('验证码不正确或已过期，请重新获取');
-    delete db.codes[email];
-    let u = Object.values(db.users).find((x) => x.email === email);
-    let isNew = false;
-    if (!u) {
-      isNew = true;
-      u = {
-        id: uid('u'), email, nickname: email.split('@')[0], building: '', floor: 0,
-        bonus: 0, cash: 0, inviteCode: Math.random().toString(36).slice(2, 8).toUpperCase(),
-        invitedBy: null, invitedCount: 0, strikes: [], banned: false, banReason: '', createdAt: now()
-      };
-      db.users[u.id] = u;
-      u.bonus += C.SIGNUP_BONUS; addLedger(u.id, C.SIGNUP_BONUS, '新用户注册赠送');
-      const code = (inviteCode || '').trim().toUpperCase();
-      if (code) {
-        const inviter = Object.values(db.users).find((x) => x.inviteCode === code && x.id !== u.id);
-        if (inviter) {
-          u.invitedBy = inviter.id;
-          inviter.invitedCount += 1;
-          if (inviter.invitedCount % C.INVITE_BATCH === 0) {
-            inviter.bonus += C.INVITE_REWARD;
-            addLedger(inviter.id, C.INVITE_REWARD, `累计邀请 ${inviter.invitedCount} 人奖励`);
-          }
-        }
+  const clean = (s, n = 300) =>
+    String(s || "")
+      .trim()
+      .slice(0, n);
+  const yes = (x) => x === true || x === "on" || x === "true";
+  const integer = (x, min, max, label) => {
+    const n = Number(x);
+    if (!Number.isSafeInteger(n) || n < min || n > max)
+      fail(`${label}需为 ${min}–${max} 之间的整数`);
+    return n;
+  };
+  let db;
+  function load() {
+    const raw = localStorage.getItem(KEY);
+    try {
+      db = raw ? JSON.parse(raw) : blank();
+    } catch {
+      fail("测试数据无法读取，请先备份浏览器数据");
+    }
+    if (db.version !== 2 || !db.tasks || !db.users) fail("测试数据版本不匹配");
+    let expired = false;
+    for (const t of Object.values(db.tasks)) {
+      if (
+        C.RETENTION_DAYS > 0 &&
+        !t.purged &&
+        t.closedAt &&
+        now() - t.closedAt > C.RETENTION_DAYS * DAY
+      ) {
+        expired = true;
+        t.private = {};
+        t.photos = {};
+        t.purged = true;
+        db.messages[t.id] = [];
+        for (const c of Object.values(db.cases))
+          if (c.taskId === t.id && c.status === "resolved") c.evidence = null;
       }
     }
+    if (expired) save();
+    return db;
+  }
+  function save() {
+    db.revision++;
+    try {
+      localStorage.setItem(KEY, JSON.stringify(db));
+    } catch {
+      fail("浏览器空间不足，本次操作未保存。请导出数据后清理旧照片");
+    }
+  }
+  function change(fn) {
+    load();
+    const result = fn();
     save();
-    sessionStorage.setItem(SESSION, u.id);
-    return { user: u, isNew };
+    return copy(result);
   }
-  function logout() { sessionStorage.removeItem(SESSION); }
-
-  function updateProfile({ nickname, building, floor }) {
-    const u = requireMe();
-    if (!C.BUILDINGS.includes(building)) fail('请选择宿舍楼');
-    floor = Number(floor);
-    if (!(floor >= 1 && floor <= C.MAX_FLOOR)) fail('请选择楼层');
-    u.nickname = (nickname || '').trim().slice(0, 16) || u.email.split('@')[0];
-    u.building = building; u.floor = floor;
-    save(); return u;
+  function current() {
+    const user = db.users[sessionStorage.getItem(SESSION)] || null;
+    if (C.AUTH_MODE === "server" && user?.email !== verifiedEmail())
+      return null;
+    return user;
   }
-
-  function recharge(yuan) {
-    const u = requireMe();
-    yuan = Math.floor(Number(yuan));
-    if (!(yuan > 0 && yuan <= 1000)) fail('充值金额需为 1–1000 元的整数');
-    const pts = yuan * C.POINTS_PER_YUAN;
-    u.cash += pts; addLedger(u.id, pts, `充值 ${yuan} 元`);
-    save(); return pts;
+  function auth(action) {
+    const u = current();
+    if (!u) fail("请先登录");
+    if (
+      ["publish", "accept"].includes(action) &&
+      (u.banned || (action === "accept" && u.restrictedUntil > now()))
+    )
+      fail("账号暂不能发布或接单，请在个人页查看原因并申诉");
+    return u;
   }
-
-  function withdraw(points) {
-    const u = requireMe();
-    points = Math.floor(Number(points));
-    if (!(points > 0)) fail('请输入要提现的积分');
-    if (points % C.POINTS_PER_YUAN) fail(`提现积分需为 ${C.POINTS_PER_YUAN} 的整数倍`);
-    if (points > u.cash) fail(`可提现积分只有 ${Math.max(u.cash, 0)}（赠送积分不可提现）`);
-    u.cash -= points; addLedger(u.id, -points, `提现 ${points / C.POINTS_PER_YUAN} 元`);
-    save(); return points / C.POINTS_PER_YUAN;
+  function admin() {
+    const u = auth();
+    if (u.role !== "admin") fail("仅管理员可以审核");
+    return u;
   }
-
-  function addStrike(u, why) {
-    spend(u, C.ABANDON_PENALTY);
-    addLedger(u.id, -C.ABANDON_PENALTY, '未完成任务扣分：' + why);
-    u.strikes = u.strikes.filter((t) => now() - t < C.BAN_WINDOW_DAYS * DAY);
-    u.strikes.push(now());
-    if (u.strikes.length >= C.BAN_STRIKES) {
-      u.banned = true;
-      u.banReason = `${C.BAN_WINDOW_DAYS} 天内 ${u.strikes.length} 次未完成任务`;
+  function get(id) {
+    const t = db.tasks[id];
+    if (!t) fail("任务不存在");
+    return t;
+  }
+  const live = (t) => !CLOSED.has(t.status);
+  const spendable = (u) => u.topup + u.earnings;
+  function otherLeg(t) {
+    return t.groupId
+      ? Object.values(db.tasks).find(
+          (x) => x.groupId === t.groupId && x.id !== t.id,
+        )
+      : null;
+  }
+  function audience(t) {
+    return [
+      ...new Set(
+        [
+          t.publisherId,
+          t.runnerId,
+          t.recipientId,
+          otherLeg(t)?.runnerId,
+        ].filter(Boolean),
+      ),
+    ];
+  }
+  function party(t, u) {
+    return u && audience(t).includes(u.id);
+  }
+  function sys(t, text) {
+    (db.messages[t.id] ||= []).push({
+      id: uid("m"),
+      from: "system",
+      text,
+      ts: now(),
+    });
+  }
+  function notice(t, text, exclude) {
+    for (const userId of audience(t))
+      if (userId !== exclude)
+        db.notices.unshift({
+          id: uid("n"),
+          userId,
+          taskId: t.id,
+          text: `${t.shortId} · ${text}`,
+          ts: now(),
+          read: false,
+        });
+  }
+  function event(t, text, actor) {
+    t.timeline.push({ ts: now(), text });
+    sys(t, text);
+    notice(t, text, actor);
+  }
+  function entry(u, bucket, delta, note, t) {
+    db.ledger.unshift({
+      id: uid("l"),
+      userId: u.id,
+      bucket,
+      delta,
+      note,
+      taskId: t?.id || null,
+      ts: now(),
+    });
+  }
+  function credit(u, bucket, amount, note, t) {
+    if (amount) {
+      u[bucket] += amount;
+      entry(u, bucket, amount, note, t);
     }
   }
-
-  // ---------- 任务 ----------
-  // 状态：waiting(两步悬赏第二步，等第一步送达) → open → accepted → delivered → completed
-  //      accepted 超时后 → overdue；overdue / 迟到送达 → negotiating → completed
-  //      open/waiting 可 cancelled；被举报下架 removed
-  function refreshStatuses() {
-    let changed = false;
-    for (const t of Object.values(db.tasks)) {
-      if (t.status === 'accepted' && now() > t.deadline) { t.status = 'overdue'; changed = true; }
-    }
-    if (changed) save();
+  function lock(u, amount, note, t) {
+    if (amount > spendable(u))
+      fail(
+        `可用测试积分不足：需要 ${amount}，当前 ${spendable(u)}。赠送积分不可支付任务报酬`,
+      );
+    const topup = Math.min(u.topup, amount),
+      earnings = amount - topup;
+    credit(u, "topup", -topup, note, t);
+    credit(u, "earnings", -earnings, note, t);
+    return { topup, earnings };
   }
-
-  function listTasks() { reload(); refreshStatuses(); return Object.values(db.tasks).sort((a, b) => b.createdAt - a.createdAt); }
-  function task(id) { reload(); refreshStatuses(); return db.tasks[id] || null; }
-
-  function canAccept(t, u) {
-    if (!u) return '请先登录';
-    if (u.banned) return '账号已封禁';
-    if (t.status !== 'open') return '任务当前不可接';
-    if (t.publisherId === u.id) return '不能接自己发布的任务';
-    if (!u.building || !u.floor) return '请先在个人页填写宿舍楼和楼层';
-    if (C.TASK_TYPES[t.type].sameFloor && (u.building !== t.building || u.floor !== t.floor)) {
-      return `该任务送到门口，仅限 ${t.building} ${t.floor} 层的同学接单`;
-    }
-    return '';
+  const held = (p) => p.topup + p.earnings;
+  function refund(u, p, amount, note, t) {
+    const earnings = Math.min(p.earnings, amount),
+      topup = amount - earnings;
+    if (topup > p.topup || amount < 0) fail("冻结积分不一致，请暂停操作");
+    p.earnings -= earnings;
+    p.topup -= topup;
+    credit(u, "earnings", earnings, note, t);
+    credit(u, "topup", topup, note, t);
   }
-
-  function publish(form) {
-    const u = requireMe();
-    if (!u.building || !u.floor) fail('请先在个人页填写宿舍楼和楼层');
-    const room = (form.room || '').trim();
-    const note = (form.note || '').trim().slice(0, 200);
-    const limitMin = Math.floor(Number(form.limitMin));
-    if (!(limitMin >= 5 && limitMin <= 180)) fail('完成时限需在 5–180 分钟之间');
-    const twoStep = form.mode === 'twostep';
-    const type = twoStep ? 2 : Number(form.type);
-    if (!C.TASK_TYPES[type]) fail('请选择任务类型');
-    if (type !== 3 && !C.GATES.includes(form.gate)) fail('请选择取餐校门');
-    if ((type !== 2 || twoStep) && !room) fail('送到门口需要填写宿舍门牌号');
-
-    const rewards = twoStep ? [Math.floor(Number(form.reward1)), Math.floor(Number(form.reward2))] : [Math.floor(Number(form.reward))];
-    if (rewards.some((r) => !(r >= C.MIN_REWARD))) fail(`每段悬赏至少 ${C.MIN_REWARD} 积分`);
-    const sum = rewards.reduce((a, b) => a + b, 0);
-    if (sum > total(u)) fail(`积分不足：需要 ${sum}，当前 ${total(u)}。可以在个人页充值`);
-
-    const base = {
-      publisherId: u.id, building: u.building, floor: u.floor, room, note, limitMin,
-      runnerId: null, acceptedAt: null, deadline: null, photo: null, deliveredAt: null, late: false,
-      negotiation: null, reports: [], settlement: null, createdAt: now()
+  function payPart(t, p, amount, note) {
+    const total = held(p);
+    if (amount < 0 || amount > total) fail("结算金额超出冻结金额");
+    refund(db.users[t.publisherId], p, total - amount, "退还未结算积分", t);
+    if (amount) credit(db.users[t.runnerId], "earnings", amount, note, t);
+    p.topup = 0;
+    p.earnings = 0;
+  }
+  function activeCount(id) {
+    return Object.values(db.tasks).filter((t) => t.runnerId === id && live(t))
+      .length;
+  }
+  function late(t) {
+    return !!(t.deadline && (t.arrivedAt || t.closedAt || now()) > t.deadline);
+  }
+  function canTake(t, u) {
+    if (!u) return "请先登录";
+    if (u.banned || u.restrictedUntil > now()) return "账号接单受限";
+    if (t.status !== "open") return "当前不可接单";
+    const other = otherLeg(t);
+    if (other && (other.status === "disputed" || !live(other)))
+      return "关联接力段正在审核或已结束，请先协调处理";
+    if ([t.publisherId, t.recipientId].includes(u.id))
+      return "不能接自己的任务或代收任务";
+    if (!u.building || !u.floor) return "请先填写宿舍楼和楼层";
+    if (
+      C.TASK_TYPES[t.type].sameFloor &&
+      (u.building !== t.building || u.floor !== t.floor || !u.accessConfirmed)
+    )
+      return "送到门口限同楼同层且确认符合门禁要求的同学";
+    if (activeCount(u.id) >= C.MAX_ACTIVE_TASKS)
+      return `每人同时最多接 ${C.MAX_ACTIVE_TASKS} 单（包括已预约的接力段）`;
+    if (otherLeg(t)?.runnerId === u.id)
+      return "两段接力需要由两位不同的同学承担";
+    return "";
+  }
+  function confirmer(t) {
+    return t.step === 1
+      ? otherLeg(t)?.runnerId
+      : t.recipientId || t.publisherId;
+  }
+  function projection(t, u, listing = false) {
+    const v = copy(t),
+      isPub = u?.id === t.publisherId,
+      isRunner = u?.id === t.runnerId,
+      isRecipient = u?.id === t.recipientId;
+    const isAdmin = u?.role === "admin" && t.status === "disputed";
+    const isHandoff = t.step === 1 && u?.id === otherLeg(t)?.runnerId;
+    const access =
+      !listing &&
+      !t.purged &&
+      (isPub || isAdmin || (live(t) && (isRunner || isRecipient || isHandoff)));
+    v.private = {};
+    v.photos = {};
+    if (access) {
+      if (isPub || isAdmin) {
+        v.private = copy(t.private);
+        v.photos = copy(t.photos);
+      } else if (isRunner) {
+        if (t.step !== 2) {
+          v.private = copy(t.private);
+          v.photos = copy(t.photos);
+        } else {
+          v.private = { room: t.private.room };
+          v.photos = {
+            pickup: t.photos.pickup,
+            delivery: t.photos.delivery,
+            storage: t.photos.storage,
+          };
+        }
+        if (t.type === 2) delete v.private.room;
+        if (!t.private.phoneConsent) delete v.private.phoneFull;
+      } else {
+        v.private = isHandoff ? {} : { room: t.private.room };
+        v.photos = { delivery: t.photos.delivery, storage: t.photos.storage };
+      }
+    }
+    if (listing || !(party(t, u) || isAdmin)) {
+      delete v.timeline;
+      delete v.escrow;
+      delete v.negotiation;
+    }
+    v.isPublisher = isPub;
+    v.isRunner = isRunner;
+    v.isParty = !!party(t, u);
+    v.isRecipient = isRecipient;
+    v.canConfirm = live(t) && u?.id === confirmer(t);
+    v.canAcceptReason = canTake(t, u);
+    v.late = late(t);
+    v.publisherName = db.users[t.publisherId]?.nickname || "同学";
+    v.runnerName = db.users[t.runnerId]?.nickname || "";
+    v.relatedId = otherLeg(t)?.id || null;
+    v.relatedStatus = otherLeg(t)?.status || null;
+    v.reviews = db.reviews
+      .filter((r) => r.taskId === t.id)
+      .map((r) => ({ ...r, name: db.users[r.from]?.nickname || "同学" }));
+    return v;
+  }
+  function photo(value) {
+    if (!value) return null;
+    if (
+      !/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(
+        value.data || "",
+      ) ||
+      value.data.length > 700000
+    )
+      fail("请选择压缩后的有效照片");
+    return {
+      data: value.data,
+      ts: now(),
+      source: value.source === "camera" ? "camera" : "upload",
+      clock: C.AUTH_MODE === "server" ? "server-received" : "client-demo",
     };
-    const made = [];
-    const groupId = twoStep ? uid('g') : null;
-    const specs = twoStep
-      ? [{ type: 2, reward: rewards[0], status: 'open', step: 1 }, { type: 3, reward: rewards[1], status: 'waiting', step: 2 }]
-      : [{ type, reward: rewards[0], status: 'open', step: 0 }];
-    for (const s of specs) {
-      const t = Object.assign({}, base, s, {
-        id: uid('t'), groupId, gate: s.type === 3 ? null : form.gate, reports: []
-      });
-      t.paid = spend(u, t.reward);
-      addLedger(u.id, -t.reward, `发布悬赏：${C.TASK_TYPES[t.type].name}`);
-      db.tasks[t.id] = t; made.push(t);
+  }
+  function newUser(email, role = "user") {
+    const u = {
+      id: uid("u"),
+      email,
+      nickname: email.split("@")[0],
+      role,
+      building: "",
+      floor: 0,
+      accessConfirmed: false,
+      topup: 0,
+      earnings: 0,
+      bonus: 0,
+      inviteCode: uid("").slice(-6).toUpperCase(),
+      invitedCount: 0,
+      invitedBy: null,
+      banned: false,
+      banReason: "",
+      restrictedUntil: 0,
+      violations: [],
+      createdAt: now(),
+    };
+    db.users[u.id] = u;
+    credit(u, "bonus", C.SIGNUP_BONUS, "注册活动测试赠分");
+    return u;
+  }
+  function sendCode(email) {
+    if (C.AUTH_MODE !== "demo") fail("请通过服务端获取邮箱验证码");
+    return change(() => {
+      email = clean(email, 100).toLowerCase();
+      if (!C.EMAIL_RE.test(email))
+        fail("请输入北大邮箱（@pku.edu.cn 或 @stu.pku.edu.cn）");
+      const code = String(Math.floor(100000 + Math.random() * 900000));
+      db.codes[email] = { code, exp: now() + 600000 };
+      return code;
+    });
+  }
+  function login(email, code, invite) {
+    if (C.AUTH_MODE !== "demo") fail("请通过服务端验证邮箱");
+    return localAccount(email, invite, (normalized) => {
+      const rec = db.codes[normalized];
+      if (
+        !C.EMAIL_RE.test(normalized) ||
+        !rec ||
+        rec.exp <= now() ||
+        rec.code !== clean(code)
+      )
+        fail("验证码错误或已过期");
+      delete db.codes[normalized];
+    });
+  }
+  function loginVerified(email, invite) {
+    const normalized = clean(email, 100).toLowerCase();
+    if (
+      C.AUTH_MODE !== "server" ||
+      !C.EMAIL_RE.test(normalized) ||
+      verifiedEmail() !== normalized
+    )
+      fail("邮箱验证尚未完成");
+    return localAccount(normalized, invite, () => {});
+  }
+  // In server mode only the authenticated HTTP session supplies this identity.
+  function localAccount(email, invite, verify) {
+    const result = change(() => {
+      email = clean(email, 100).toLowerCase();
+      verify(email);
+      let u = Object.values(db.users).find((x) => x.email === email);
+      const isNew = !u;
+      if (!u) {
+        u = newUser(email);
+        const inviter = Object.values(db.users).find(
+          (x) => x.id !== u.id && x.inviteCode === clean(invite).toUpperCase(),
+        );
+        if (inviter) {
+          u.invitedBy = inviter.id;
+          inviter.invitedCount++;
+          if (inviter.invitedCount % C.INVITE_BATCH === 0)
+            credit(inviter, "bonus", C.INVITE_REWARD, "邀请活动测试赠分");
+        }
+      }
+      return { user: u, isNew };
+    });
+    sessionStorage.setItem(SESSION, result.user.id);
+    return result;
+  }
+  function updateProfile(f) {
+    return change(() => {
+      const u = auth();
+      if (!C.BUILDINGS.includes(f.building)) fail("请选择宿舍楼");
+      const floor = integer(f.floor, 1, C.MAX_FLOOR, "楼层");
+      if (activeCount(u.id) && (u.building !== f.building || u.floor !== floor))
+        fail("请先完成手中的任务再修改宿舍");
+      u.nickname = clean(f.nickname, 16) || u.email.split("@")[0];
+      u.building = f.building;
+      u.floor = floor;
+      u.accessConfirmed = yes(f.accessConfirmed);
+      return u;
+    });
+  }
+  function recharge(yuan) {
+    return change(() => {
+      if (!C.DEMO_MODE) fail("真实支付尚未开放");
+      const u = auth(),
+        p = integer(yuan, 1, 1000, "测试金额") * C.POINTS_PER_YUAN;
+      credit(u, "topup", p, "模拟充值（未扣款）");
+      return p;
+    });
+  }
+  function withdraw(points) {
+    return change(() => {
+      if (!C.DEMO_MODE) fail("真实支付尚未开放");
+      const u = auth(),
+        p = integer(points, 10, 1000000, "提现积分");
+      if (p % 10 || p > u.earnings)
+        fail("只能模拟提现接单收益，且积分需为 10 的倍数");
+      credit(u, "earnings", -p, "模拟收益提现（未打款）");
+      return p / 10;
+    });
+  }
+  function refundTopup(points) {
+    return change(() => {
+      if (!C.DEMO_MODE) fail("真实支付尚未开放");
+      const u = auth(),
+        p = integer(points, 10, 1000000, "退款积分");
+      if (p % 10 || p > u.topup)
+        fail("只能退还未使用的充值测试积分，且需为 10 的倍数");
+      credit(u, "topup", -p, "模拟原路退款（未打款）");
+      return p / 10;
+    });
+  }
+  function makeTask(u, f) {
+    if (!u.building || !u.floor) fail("请先填写宿舍楼和楼层");
+    const relay = f.mode === "twostep",
+      type = relay ? 2 : integer(f.type, 1, 3, "配送类型");
+    const service = f.service || "takeout";
+    if (!Object.hasOwn(C.SERVICES, service)) fail("请选择服务类型");
+    if (type === 3 && service !== "takeout") fail("楼内帮送请选择外卖帮取");
+    const limitMin = integer(f.limitMin, 5, 180, "配送时限"),
+      waitMin = integer(f.waitMin || C.DEFAULT_WAIT_MIN, 3, 5, "到达等待时间");
+    const room = clean(f.room, 12);
+    if ((type !== 2 || relay) && !room)
+      fail("送到门口需填写房号（仅相关人员可见）");
+    const pickup = type === 3 ? `${u.building}楼下` : clean(f.pickup, 80);
+    if (!pickup) fail("请填写取餐位置");
+    const merchant = clean(f.merchant, 60),
+      bags = integer(f.bags || 1, 1, 20, "餐袋数量"),
+      original = photo(f.originalPhoto);
+    if (service === "takeout" && type !== 3 && !yes(f.ready))
+      fail("请确认外卖已经送达取餐点后再发布");
+    if (
+      service === "takeout" &&
+      type !== 3 &&
+      !original &&
+      !(clean(f.locker, 60) && merchant)
+    )
+      fail("请上传原送达照片，或补全柜号、商家和袋数");
+    if (service !== "takeout" && !merchant) fail("请填写食堂窗口及餐品");
+    const phoneTail = clean(f.phoneTail, 20),
+      phoneFull = clean(f.phoneFull, 20);
+    if (phoneTail && !/^\d{4}$/.test(phoneTail))
+      fail("手机号尾号应为 4 位数字");
+    if (phoneFull && (!yes(f.phoneConsent) || !/^1\d{10}$/.test(phoneFull)))
+      fail("提供完整手机号需明确同意，并填写 11 位号码");
+    const handoff = f.handoff || "in_person";
+    if (!Object.hasOwn(C.HANDOFFS, handoff)) fail("请选择交接方式");
+    const storageAllowed = yes(f.storageConsent),
+      storageLocation = clean(f.storageLocation, 100);
+    if (storageAllowed && !storageLocation) fail("请约定宿舍允许的暂存地点");
+    if (handoff === "storage" && !storageAllowed)
+      fail("允许暂存需事先勾选同意并填写地点");
+    let recipientId = null;
+    if (handoff === "delegate") {
+      const r = Object.values(db.users).find(
+        (x) => x.email === clean(f.delegateEmail, 100).toLowerCase(),
+      );
+      if (!r || r.id === u.id) fail("请填写已注册的代收同学邮箱");
+      recipientId = r.id;
     }
-    save();
+    const reward = integer(
+        relay ? f.reward1 : f.reward,
+        C.MIN_REWARD,
+        100000,
+        "跑腿费积分",
+      ),
+      reward2 = relay
+        ? integer(f.reward2, C.MIN_REWARD, 100000, "第二段跑腿费")
+        : 0;
+    const mealBudget =
+      service === "canteen_buy"
+        ? integer(f.mealBudget, 1, 10000, "餐费预算积分")
+        : 0;
+    if (reward + reward2 + mealBudget > spendable(u))
+      fail(
+        `需锁定 ${reward + reward2 + mealBudget} 积分，赠分不能支付报酬。请先添加测试充值积分`,
+      );
+    const handoffPlace = relay ? clean(f.handoffPlace, 100) : "",
+      handoffTime = relay ? clean(f.handoffTime, 100) : "";
+    if (relay && (!handoffPlace || !handoffTime))
+      fail("两步接力需提前约定交接地点和时间");
+    const groupId = relay ? uid("g") : null,
+      made = [];
+    for (const spec of relay
+      ? [
+          { type: 2, step: 1, reward },
+          { type: 3, step: 2, reward: reward2 },
+        ]
+      : [{ type, step: 0, reward }]) {
+      let shortId;
+      do {
+        shortId = Math.random().toString(36).slice(2, 8).toUpperCase();
+      } while (Object.values(db.tasks).some((x) => x.shortId === shortId));
+      const t = {
+        id: uid("t"),
+        shortId,
+        groupId,
+        ...spec,
+        service,
+        publisherId: u.id,
+        runnerId: null,
+        recipientId,
+        building: u.building,
+        floor: u.floor,
+        pickup: spec.step === 2 ? handoffPlace : pickup,
+        merchant,
+        bags,
+        limitMin,
+        waitMin,
+        note: clean(f.note, 200),
+        handoff,
+        storageAllowed,
+        storageLocation,
+        handoffPlace,
+        handoffTime,
+        waitAgreement:
+          clean(f.waitAgreement, 200) ||
+          "超时后联系双方协商，不自动扣费或确认收餐",
+        mealBudget: spec.step === 2 ? 0 : mealBudget,
+        mealActual: 0,
+        private: {
+          room,
+          locker: clean(f.locker, 60),
+          credential: clean(f.credential, 100),
+          phoneTail,
+          phoneFull,
+          phoneConsent: yes(f.phoneConsent),
+        },
+        photos: spec.step === 2 ? {} : { original },
+        status: "open",
+        acceptedAt: null,
+        deadline: null,
+        arrivedAt: null,
+        closedAt: null,
+        negotiation: null,
+        timeline: [],
+        createdAt: now(),
+        escrow: {},
+      };
+      db.tasks[t.id] = t;
+      t.escrow.labor = lock(u, t.reward, "锁定跑腿费", t);
+      t.escrow.meal = lock(u, t.mealBudget, "锁定餐费预算", t);
+      event(
+        t,
+        relay
+          ? "已发布；两段提前匹配，匹配齐后第一段开始取餐"
+          : "已发布，等待接单",
+        u.id,
+      );
+      made.push(t);
+    }
     return made[0];
+  }
+  function publish(f) {
+    return change(() => projection(makeTask(auth("publish"), f), current()));
   }
 
   function accept(id) {
-    const u = requireMe(); const t = task(id);
-    const why = canAccept(t, u); if (why) fail(why);
-    t.runnerId = u.id; t.acceptedAt = now(); t.deadline = now() + t.limitMin * 60000; t.status = 'accepted';
-    t.chatId = uid('c');
-    sysMsg(t, `${u.nickname} 接下了任务，需在 ${t.limitMin} 分钟内送达`);
-    save(); return t;
+    return change(() => {
+      const u = auth("accept"),
+        t = get(id),
+        why = canTake(t, u);
+      if (why) fail(why);
+      t.runnerId = u.id;
+      t.acceptedAt = now();
+      t.status = "accepted";
+      const other = otherLeg(t);
+      if (other) {
+        t.status = "matched";
+        if (other.runnerId) {
+          const first = t.step === 1 ? t : other,
+            second = t.step === 2 ? t : other;
+          first.status = "accepted";
+          first.deadline = now() + first.limitMin * 60000;
+          second.status = "waiting_handoff";
+          event(first, "两段接力已匹配，第一段可以取餐", u.id);
+          event(
+            second,
+            "请按约定时间到楼下交接；确认接到餐后第二段开始计时",
+            u.id,
+          );
+        }
+      } else t.deadline = now() + t.limitMin * 60000;
+      event(t, `${u.nickname} 已接单`, u.id);
+      return projection(t, u);
+    });
   }
-
-  function cancel(id) {
-    const u = requireMe();
-    refreshStatuses();
-    const t = db.tasks[id];
-    if (t.publisherId !== u.id) fail('只有发布者可以撤回');
-    if (!['open', 'waiting'].includes(t.status)) fail('已有人接单，无法撤回');
-    const amt = t.reward; refund(u, amt, t.paid);
-    addLedger(u.id, amt, '撤回悬赏退还');
-    t.status = 'cancelled';
-    // 两步悬赏撤回第一步时，第二步一并撤回
-    if (t.step === 1) {
-      const t2 = Object.values(db.tasks).find((x) => x.groupId === t.groupId && x.step === 2);
-      if (t2 && t2.status === 'waiting') { refund(u, t2.reward, t2.paid); addLedger(u.id, t2.reward, '撤回悬赏退还'); t2.status = 'cancelled'; }
-    }
-    save();
+  function runner(t) {
+    const u = auth();
+    if (t.runnerId !== u.id) fail("仅本段接单者可操作");
+    const other = otherLeg(t);
+    if (other?.status === "disputed" || (t.step === 1 && other && !live(other)))
+      fail("关联接力段正在审核或已结束，请先协调处理，不要继续配送");
+    return u;
   }
-
-  function deliver(id, photoDataUrl) {
-    const u = requireMe(); const t = task(id);
-    if (t.runnerId !== u.id) fail('只有接单人可以上传送达照片');
-    if (!['accepted', 'overdue'].includes(t.status)) fail('当前状态不能上传送达照片');
-    if (!photoDataUrl) fail('请先选择送达照片');
-    t.photo = photoDataUrl; t.deliveredAt = now(); t.late = t.deliveredAt > t.deadline;
-    t.status = 'delivered';
-    sysMsg(t, t.late ? '接单人已上传送达照片（已超时）' : '接单人已上传送达照片，请发布者确认收货');
-    // 两步悬赏：第一步送到楼下后，第二步开放接单
-    if (t.step === 1) {
-      const t2 = Object.values(db.tasks).find((x) => x.groupId === t.groupId && x.step === 2);
-      if (t2 && t2.status === 'waiting') t2.status = 'open';
-    }
-    save(); return t;
+  function pickup(id, f) {
+    return change(() => {
+      const t = get(id),
+        u = runner(t);
+      if (t.status !== "accepted") fail("当前不能取餐，请先等待匹配或楼下交接");
+      if (![f.merchantChecked, f.bagsChecked, f.orderChecked].every(yes))
+        fail("请逐项核对商家、袋数和订单编号，不需拆封");
+      const p = photo(f.photo);
+      if (t.service === "canteen_buy" && t.step !== 2) {
+        t.mealActual = integer(f.mealActual, 0, t.mealBudget, "实际餐费积分");
+        if (!p) fail("食堂代买需上传餐费凭证");
+      }
+      t.photos.pickup = p;
+      t.status = "picked_up";
+      t.pickedAt = now();
+      event(t, "已逐项核验并取餐", u.id);
+      return projection(t, u);
+    });
   }
-
-  function settle(t, toRunner) {
-    const runner = db.users[t.runnerId], pub = db.users[t.publisherId];
-    toRunner = Math.max(0, Math.min(t.reward, Math.floor(toRunner)));
-    const back = t.reward - toRunner;
-    if (toRunner) { runner.cash += toRunner; addLedger(runner.id, toRunner, '完成任务获得悬赏'); }
-    if (back) { refund(pub, back, t.paid); addLedger(pub.id, back, '协商后退还剩余悬赏'); }
-    t.settlement = { toRunner, back, ts: now() };
-    t.status = 'completed';
-    if (t.step === 1) { // 第一段经协商结算后，第二段也要开放
-      const t2 = Object.values(db.tasks).find((x) => x.groupId === t.groupId && x.step === 2);
-      if (t2 && t2.status === 'waiting') t2.status = 'open';
-    }
-    sysMsg(t, back ? `已结算：接单人获得 ${toRunner} 积分，退还发布者 ${back} 积分` : `已确认收货，接单人获得 ${toRunner} 积分`);
+  function startDelivery(id) {
+    return change(() => {
+      const t = get(id),
+        u = runner(t);
+      if (t.status !== "picked_up") fail("请先核验取餐");
+      t.status = "delivering";
+      event(t, "正在配送", u.id);
+    });
   }
-
-  function confirm(id) {
-    const u = requireMe(); const t = task(id);
-    if (t.publisherId !== u.id) fail('只有发布者可以确认收货');
-    if (t.status !== 'delivered') fail('接单人还没有上传送达照片');
-    settle(t, t.reward); save(); return t;
+  function notifyArrival(id) {
+    return change(() => {
+      const t = get(id),
+        u = runner(t);
+      if (!["picked_up", "delivering"].includes(t.status))
+        fail("当前不能发送到达提醒");
+      if (t.lastNoticeAt && now() - t.lastNoticeAt < 60000)
+        fail("已提醒，请稍等一分钟再发");
+      t.lastNoticeAt = now();
+      event(t, "即将到达，请收餐人准备交接", u.id);
+    });
   }
-
-  function propose(id, amount) {
-    const u = requireMe(); const t = task(id);
-    if (![t.publisherId, t.runnerId].includes(u.id)) fail('只有任务双方可以协商');
-    if (!['overdue', 'delivered', 'negotiating'].includes(t.status)) fail('当前状态不需要协商');
-    if (t.status === 'delivered' && !t.late) fail('按时送达的任务请直接确认收货');
-    amount = Math.floor(Number(amount));
-    if (!(amount >= 0 && amount <= t.reward)) fail(`协商积分需在 0–${t.reward} 之间`);
-    t.negotiation = { by: u.id, amount, ts: now(), prev: t.status === 'negotiating' ? t.negotiation.prev : t.status };
-    t.status = 'negotiating';
-    sysMsg(t, `${u.nickname} 提议：接单人获得 ${amount} 积分，其余 ${t.reward - amount} 积分退还发布者`);
-    save(); return t;
+  function arrive(id) {
+    return change(() => {
+      const t = get(id),
+        u = runner(t);
+      if (t.status !== "delivering") fail("请先开始配送");
+      t.status = "arrived";
+      t.arrivedAt = now();
+      t.waitUntil = now() + t.waitMin * 60000;
+      event(t, `已到达，等待交接 ${t.waitMin} 分钟`, u.id);
+    });
   }
-
-  function acceptProposal(id) {
-    const u = requireMe(); const t = task(id);
-    if (t.status !== 'negotiating') fail('没有待处理的协商提议');
-    if (t.negotiation.by === u.id) fail('需要由对方同意你的提议');
-    if (![t.publisherId, t.runnerId].includes(u.id)) fail('只有任务双方可以协商');
-    sysMsg(t, `${u.nickname} 同意了协商方案`);
-    settle(t, t.negotiation.amount); save(); return t;
+  function deliver(id, value, stored = false) {
+    return change(() => {
+      const t = get(id),
+        u = runner(t);
+      if (t.status !== "arrived") fail("请先标记已到达");
+      const p = photo(value);
+      if (!p) fail("请拍摄或上传带水印的交付照片");
+      if (stored) {
+        if (!t.storageAllowed || !t.storageLocation || t.step === 1)
+          fail("本单未约定可用的暂存地点，请联系双方协调");
+        if (now() < t.waitUntil) fail("请等待约定时间结束后再暂存");
+      }
+      t.status = stored ? "stored" : "delivered";
+      t.photos[stored ? "storage" : "delivery"] = p;
+      event(
+        t,
+        stored
+          ? "已放在约定暂存点，仍待收餐人确认领取"
+          : "已上传交付凭证，等待收餐人确认",
+        u.id,
+      );
+    });
   }
-
-  // 接单人主动放弃 / 发布者在超时后判定未完成：扣 20 积分，任务重新开放
-  function abandon(id) {
-    const u = requireMe(); const t = task(id);
-    const isRunner = t.runnerId === u.id, isPub = t.publisherId === u.id;
-    if (isRunner && !['accepted', 'overdue'].includes(t.status)) fail('当前状态不能放弃');
-    if (isPub && t.status !== 'overdue') fail('任务超时且未送达时，才能判定未完成');
-    if (!isRunner && !isPub) fail('无权操作');
-    const runner = db.users[t.runnerId];
-    addStrike(runner, C.TASK_TYPES[t.type].name);
-    sysMsg(t, `${isRunner ? '接单人放弃了任务' : '发布者判定任务未完成'}，接单人被扣 ${C.ABANDON_PENALTY} 积分，任务重新开放`);
-    Object.assign(t, { runnerId: null, acceptedAt: null, deadline: null, status: 'open', negotiation: null });
-    save(); return t;
-  }
-
-  function report(id) {
-    const u = requireMe(); const t = task(id);
-    if (t.publisherId === u.id) fail('不能举报自己的任务');
-    if (t.reports.includes(u.id)) fail('你已经举报过这条任务');
-    t.reports.push(u.id);
-    let removed = false;
-    if (t.reports.length >= C.REPORTS_TO_REMOVE && ['open', 'waiting'].includes(t.status)) {
-      const pub = db.users[t.publisherId];
-      refund(pub, t.reward, t.paid); addLedger(pub.id, t.reward, '违规下架退还');
-      t.status = 'removed'; pub.banned = true; pub.banReason = '利用悬赏帖发布违法信息'; removed = true;
-    }
-    save(); return removed;
-  }
-
-  // ---------- 聊天 ----------
-  function sysMsg(t, text) {
-    (db.messages[t.chatId || t.id] ||= []).push({ from: 'system', text, ts: now() });
-  }
-  function chatOpen(t) { return t.runnerId && !['completed', 'cancelled', 'removed'].includes(t.status); }
-  function messages(taskId) {
-    const u = me();
-    const t = db.tasks[taskId];
-    if (!u || !t?.runnerId || ![t.publisherId, t.runnerId].includes(u.id)) return [];
-
-    const history = db.messages[t.chatId || t.id] || [];
-    if (t.chatId) return history;
-
-    // Older tasks shared one thread across assignments. Only show messages
-    // after the system message that marks the current assignment.
-    const start = history.findLastIndex((m) =>
-      m.from === 'system' && m.ts >= t.acceptedAt &&
-      m.text.endsWith(`接下了任务，需在 ${t.limitMin} 分钟内送达`)
+  function settle(t, labor, meal, outcome = "completed") {
+    payPart(t, t.escrow.labor, labor, "已完成订单跑腿收益");
+    payPart(t, t.escrow.meal, meal, "食堂餐费实际报销");
+    t.settlement = {
+      labor,
+      meal,
+      refund: t.reward + t.mealBudget - labor - meal,
+      ts: now(),
+    };
+    t.status = outcome;
+    t.closedAt = now();
+    t.negotiation = null;
+    event(
+      t,
+      `结算：跑腿费 ${labor}、餐费 ${meal}、退还 ${t.settlement.refund} 测试积分`,
+      current()?.id,
     );
-    return start < 0 ? [] : history.slice(start);
   }
-  function sendMessage(taskId, text) {
-    const u = requireMe(); const t = task(taskId);
-    if (![t.publisherId, t.runnerId].includes(u.id)) fail('只有任务双方可以聊天');
-    if (!chatOpen(t)) fail('任务已结束，临时聊天已关闭');
-    text = (text || '').trim(); if (!text) return;
-    (db.messages[t.chatId || t.id] ||= []).push({ from: u.id, text: text.slice(0, 500), ts: now() });
-    save();
+  function confirm(id) {
+    return change(() => {
+      const u = auth(),
+        t = get(id);
+      if (u.id !== confirmer(t)) fail("请由本段实际收餐人确认");
+      if (!["delivered", "stored"].includes(t.status))
+        fail("尚未提供交付凭证，照片不能代替确认收餐");
+      if (t.step === 1) {
+        const second = otherLeg(t);
+        if (!second || second.status !== "waiting_handoff")
+          fail("第二段尚未准备好交接");
+        second.status = "accepted";
+        second.deadline = now() + second.limitMin * 60000;
+        second.handoffConfirmedAt = now();
+        event(second, "第二段接单者已确认楼下交接，可以核验并上楼", u.id);
+      }
+      settle(t, t.reward, t.mealActual);
+      return projection(t, u);
+    });
+  }
+  function cancelOne(t, reason) {
+    const u = db.users[t.publisherId];
+    refund(u, t.escrow.labor, held(t.escrow.labor), "取消退还跑腿费", t);
+    refund(u, t.escrow.meal, held(t.escrow.meal), "取消退还餐费预算", t);
+    t.status = "cancelled";
+    t.closedAt = now();
+    event(t, reason || "取消任务并退还未使用积分", current()?.id);
+  }
+  const notStarted = (t) =>
+    ["open", "matched", "accepted", "waiting_handoff"].includes(t.status) &&
+    !t.pickedAt &&
+    !t.handoffConfirmedAt;
+  function cancel(id) {
+    return change(() => {
+      const u = auth(),
+        t = get(id);
+      if (u.id !== t.publisherId) fail("仅发布者可取消");
+      const legs = t.groupId ? [t, otherLeg(t)].filter(Boolean) : [t];
+      if (!legs.every(notStarted))
+        fail("已有履约或交接，请申报异常，由双方协商或管理员分段处理");
+      legs.forEach((x) => cancelOne(x));
+    });
+  }
+  function abandon(id) {
+    return change(() => {
+      const t = get(id),
+        u = runner(t),
+        other = otherLeg(t);
+      if (!notStarted(t) || (other && !notStarted(other)))
+        fail("已有取餐或交接，请通过异常处理协调退出");
+      t.runnerId = null;
+      t.status = "open";
+      t.deadline = null;
+      t.acceptedAt = null;
+      if (other?.runnerId) {
+        other.status = "matched";
+        other.deadline = null;
+        event(other, "另一段退出，暂停取餐并等待重新匹配", u.id);
+      }
+      event(t, "接单者退出，重新开放匹配；没有自动扣罚", u.id);
+    });
+  }
+  function increaseBudget(id, points) {
+    return change(() => {
+      const t = get(id),
+        u = auth();
+      if (
+        t.publisherId !== u.id ||
+        t.service !== "canteen_buy" ||
+        t.step === 2 ||
+        !["open", "matched", "accepted"].includes(t.status)
+      )
+        fail("仅发布者可在代买取餐前追加预算");
+      const amount = integer(points, 1, 10000 - t.mealBudget, "追加餐费积分"),
+        p = lock(u, amount, "追加餐费预算", t);
+      t.escrow.meal.topup += p.topup;
+      t.escrow.meal.earnings += p.earnings;
+      t.mealBudget += amount;
+      event(t, `餐费预算追加 ${amount} 积分`, u.id);
+    });
+  }
+  function propose(id, labor, meal) {
+    return change(() => {
+      const t = get(id),
+        u = auth();
+      if (![t.publisherId, t.runnerId].includes(u.id))
+        fail("仅发布者和本段接单者可协商");
+      if (
+        !t.runnerId ||
+        !live(t) ||
+        t.status === "disputed" ||
+        (!late(t) && t.status !== "negotiating")
+      )
+        fail("当前不可发起超时结算协商");
+      if (t.step === 1)
+        fail("接力首段异常请申报争议，由管理员确认交接情况后分段处理");
+      t.negotiation = {
+        by: u.id,
+        labor: integer(labor, 0, t.reward, "跑腿费"),
+        meal: integer(meal || 0, 0, t.mealActual, "餐费报销"),
+        previous: t.negotiation?.previous || t.status,
+      };
+      t.status = "negotiating";
+      event(
+        t,
+        `提出协商：跑腿费 ${t.negotiation.labor}、餐费 ${t.negotiation.meal} 积分`,
+        u.id,
+      );
+    });
+  }
+  function acceptProposal(id) {
+    return change(() => {
+      const t = get(id),
+        u = auth();
+      if (
+        ![t.publisherId, t.runnerId].includes(u.id) ||
+        t.status !== "negotiating" ||
+        t.negotiation.by === u.id
+      )
+        fail("请由另一方同意协商方案");
+      settle(t, t.negotiation.labor, t.negotiation.meal);
+    });
+  }
+  function resumeNegotiation(id) {
+    return change(() => {
+      const t = get(id),
+        u = auth();
+      if (
+        ![t.publisherId, t.runnerId].includes(u.id) ||
+        t.status !== "negotiating"
+      )
+        fail("没有可恢复的协商");
+      t.status = t.negotiation.previous;
+      t.negotiation = null;
+      event(t, "暂不结算，恢复配送流程", u.id);
+    });
+  }
+  function dispute(id, f) {
+    return change(() => {
+      const u = auth(),
+        t = get(id);
+      if (!party(t, u) || !t.runnerId || !live(t) || t.status === "disputed")
+        fail("当前不可申报订单争议");
+      if (!Object.hasOwn(C.ISSUES, f.kind) || !clean(f.detail, 800))
+        fail("请选择异常类型并补充说明");
+      const c = {
+        id: uid("c"),
+        type: "order",
+        taskId: id,
+        userId: u.id,
+        targetId: null,
+        kind: f.kind,
+        detail: clean(f.detail, 800),
+        evidence: photo(f.photo),
+        status: "open",
+        createdAt: now(),
+        priorStatus: t.status,
+      };
+      db.cases[c.id] = c;
+      t.status = "disputed";
+      t.caseId = c.id;
+      event(t, "已申报异常，本段暂停结算，等待核实", u.id);
+      return c;
+    });
+  }
+  function report(id, detail) {
+    return change(() => {
+      const u = auth(),
+        t = get(id),
+        targetId = t.publisherId === u.id ? t.runnerId : t.publisherId;
+      if (!targetId || targetId === u.id) fail("当前没有可投诉的对方");
+      if (!clean(detail, 800)) fail("请填写投诉或举报说明");
+      if (
+        Object.values(db.cases).some(
+          (c) =>
+            c.type === "report" &&
+            c.taskId === id &&
+            c.userId === u.id &&
+            c.status === "open",
+        )
+      )
+        fail("已提交，请等待审核");
+      const c = {
+        id: uid("c"),
+        type: "report",
+        taskId: id,
+        userId: u.id,
+        targetId,
+        detail: clean(detail, 800),
+        status: "open",
+        createdAt: now(),
+      };
+      db.cases[c.id] = c;
+      return c;
+    });
+  }
+  function appeal(detail) {
+    return change(() => {
+      const u = auth();
+      if (!clean(detail, 800)) fail("请填写申诉说明");
+      if (
+        Object.values(db.cases).some(
+          (c) =>
+            c.type === "appeal" && c.userId === u.id && c.status === "open",
+        )
+      )
+        fail("已有待处理申诉");
+      const c = {
+        id: uid("c"),
+        type: "appeal",
+        userId: u.id,
+        detail: clean(detail, 800),
+        status: "open",
+        createdAt: now(),
+      };
+      db.cases[c.id] = c;
+      return c;
+    });
+  }
+  function addViolation(u, c, reviewer) {
+    u.violations.push({
+      caseId: c.id,
+      ts: now(),
+      reviewer: reviewer.id,
+      reason: c.resolution,
+    });
+    if (
+      u.violations.filter((v) => now() - v.ts < C.BAN_WINDOW_DAYS * DAY)
+        .length >= C.BAN_STRIKES
+    ) {
+      u.restrictedUntil = now() + C.RESTRICTION_DAYS * DAY;
+      u.banReason = "近期多次经审核确认的失约";
+    }
+  }
+  function resolveCase(id, f) {
+    return change(() => {
+      const a = admin(),
+        c = db.cases[id];
+      if (!c || c.status !== "open") fail("审核记录不存在或已处理");
+      const resolution = clean(f.resolution, 800);
+      if (!resolution) fail("请记录核实依据和处理说明");
+      c.resolution = resolution;
+      if (c.type === "order") {
+        const t = get(c.taskId);
+        if (t.status !== "disputed") fail("订单状态已变化");
+        if (f.action === "resume") {
+          t.status = c.priorStatus;
+          event(t, "审核后恢复履约：" + resolution, a.id);
+        } else if (f.action === "settle") {
+          if (t.step === 2 && !t.handoffConfirmedAt && live(otherLeg(t)))
+            fail(
+              "尚未完成楼下交接，请先恢复第二段，或申报并处理首段异常，再按两段实际履约结算",
+            );
+          const labor = integer(f.labor, 0, t.reward, "本段跑腿费"),
+            meal = integer(f.meal || 0, 0, t.mealBudget, "核实餐费");
+          if (t.step === 1) {
+            const second = otherLeg(t);
+            if (yes(f.handoffVerified)) {
+              if (!second?.runnerId || second.status !== "waiting_handoff")
+                fail("需第二段接单者已就绪，才能确认实际交接");
+              second.status = "accepted";
+              second.handoffConfirmedAt = now();
+              second.deadline = now() + second.limitMin * 60000;
+              event(second, "管理员根据双方记录确认楼下交接", a.id);
+            } else if (second && live(second)) {
+              if (!notStarted(second))
+                fail("第二段已有履约，请分别核实，不能直接取消");
+              cancelOne(second, "首段未完成交接，取消尚未履约的第二段并退款");
+            }
+          }
+          settle(t, labor, meal, yes(f.fulfilled) ? "completed" : "cancelled");
+        } else fail("请选择恢复履约或分段结算");
+        if (yes(f.verifiedBreach)) addViolation(db.users[t.runnerId], c, a);
+      } else if (c.type === "report") {
+        if (f.action === "restrict") {
+          const target = db.users[c.targetId];
+          target.banned = true;
+          target.banReason = resolution;
+          const t = get(c.taskId),
+            legs = t.groupId ? [t, otherLeg(t)] : [t];
+          if (c.targetId === t.publisherId && legs.every(notStarted))
+            legs.forEach((x) => cancelOne(x, "审核后下架并退还冻结积分"));
+        } else if (f.action !== "dismiss") fail("请选择驳回或限制违规账号");
+      } else if (c.type === "appeal") {
+        if (f.action === "restore") {
+          const u = db.users[c.userId];
+          u.banned = false;
+          u.restrictedUntil = 0;
+          u.banReason = "";
+          u.violations = [];
+        } else if (f.action !== "dismiss") fail("请选择解除限制或维持处理");
+      }
+      c.status = "resolved";
+      c.reviewerId = a.id;
+      c.resolvedAt = now();
+      c.action = f.action;
+      db.notices.unshift({
+        id: uid("n"),
+        userId: c.userId,
+        taskId: c.taskId || null,
+        text: "审核结果：" + resolution,
+        ts: now(),
+        read: false,
+      });
+      return c;
+    });
+  }
+  function review(id, rating, text) {
+    return change(() => {
+      const t = get(id),
+        u = auth();
+      if (
+        t.status !== "completed" ||
+        ![t.publisherId, t.runnerId].includes(u.id)
+      )
+        fail("完成结算后，发布者和接单者可以评价");
+      if (db.reviews.some((r) => r.taskId === id && r.from === u.id))
+        fail("你已评价本单");
+      db.reviews.push({
+        id: uid("r"),
+        taskId: id,
+        from: u.id,
+        to: u.id === t.publisherId ? t.runnerId : t.publisherId,
+        rating: integer(rating, 1, 5, "评分"),
+        text: clean(text, 300),
+        ts: now(),
+      });
+    });
+  }
+  function messages(id) {
+    load();
+    const t = get(id),
+      u = current();
+    if (!party(t, u) && !(u?.role === "admin" && t.status === "disputed"))
+      return [];
+    const history = db.messages[id] || [];
+    return copy(
+      !live(t) && u.id !== t.publisherId
+        ? history.filter((m) => m.from === "system")
+        : history,
+    );
+  }
+  function sendMessage(id, text) {
+    return change(() => {
+      const t = get(id),
+        u = auth();
+      if (!party(t, u) || !t.runnerId || !live(t))
+        fail("仅匹配后的订单相关人员可在任务期间聊天");
+      text = clean(text, 500);
+      if (!text) fail("请输入消息");
+      (db.messages[id] ||= []).push({
+        id: uid("m"),
+        from: u.id,
+        text,
+        ts: now(),
+      });
+      notice(t, "收到一条订单消息", u.id);
+    });
   }
 
-  function ledger() { const u = me(); return u ? db.ledger.filter((l) => l.userId === u.id) : []; }
-
-  // ---------- 演示数据 ----------
   function seedDemo() {
-    reload();
-    const mk = (email, building, floor, bonus, cash) => {
-      let u = Object.values(db.users).find((x) => x.email === email);
-      if (u) return u;
-      u = { id: uid('u'), email, nickname: email.split('@')[0], building, floor, bonus, cash,
-        inviteCode: Math.random().toString(36).slice(2, 8).toUpperCase(), invitedBy: null, invitedCount: 0,
-        strikes: [], banned: false, banReason: '', createdAt: now() };
-      db.users[u.id] = u; addLedger(u.id, bonus, '新用户注册赠送'); return u;
-    };
-    const a = mk('xiaoyu@stu.pku.edu.cn', '45甲楼', 3, 50, 200);
-    mk('anan@stu.pku.edu.cn', '45甲楼', 3, 50, 0);
-    mk('lele@stu.pku.edu.cn', '36楼', 5, 50, 0);
-    const b = mk('mumu@stu.pku.edu.cn', '36楼', 5, 50, 150);
-    const add = (p, type, gate, room, reward, limitMin, note, extra = {}) => {
-      const t = Object.assign({ id: uid('t'), publisherId: p.id, type, gate, building: p.building, floor: p.floor, room,
-        reward, limitMin, note, status: 'open', step: 0, groupId: null, runnerId: null, acceptedAt: null, deadline: null,
-        photo: null, deliveredAt: null, late: false, negotiation: null, reports: [], settlement: null, createdAt: now() }, extra);
-      t.paid = spend(p, reward); addLedger(p.id, -reward, `发布悬赏：${C.TASK_TYPES[type].name}`);
-      db.tasks[t.id] = t;
-    };
-    add(a, 1, '东门', '312', 30, 30, '美团，尾号 6621，一份麻辣香锅');
-    add(b, 2, '西南门', '', 15, 20, '饿了么，两杯奶茶，放楼下外卖架');
-    const g = uid('g');
-    add(b, 2, '南门', '507', 15, 25, '两步接力第一段：送到 36 楼楼下', { groupId: g, step: 1 });
-    add(b, 3, null, '507', 10, 15, '两步接力第二段：从楼下送到 507', { groupId: g, step: 2, status: 'waiting' });
-    save();
+    return change(() => {
+      if (!C.DEMO_MODE || C.AUTH_MODE !== "demo") fail("演示工具未开放");
+      auth();
+      if (db.seeded) return "演示数据已经加载，不重复生成";
+      function mk(email, building, floor, role) {
+        let u = Object.values(db.users).find((x) => x.email === email);
+        if (u) return u;
+        u = newUser(email, role);
+        Object.assign(u, { building, floor, accessConfirmed: true });
+        credit(u, "topup", 500, "演示账户测试资金");
+        return u;
+      }
+      const pub = mk("xiaoyu@stu.pku.edu.cn", "45甲楼", 3);
+      mk("anan@stu.pku.edu.cn", "45甲楼", 3);
+      mk("mumu@stu.pku.edu.cn", "36楼", 5);
+      mk("reviewer@pku.edu.cn", "45甲楼", 3, "admin");
+      const base = {
+        type: 2,
+        service: "takeout",
+        pickup: "南门外卖柜",
+        room: "312",
+        merchant: "示例餐厅",
+        bags: 1,
+        locker: "A 柜 06 格",
+        credential: "测试取餐凭证 6621",
+        ready: true,
+        reward: 20,
+        limitMin: 30,
+        waitMin: 3,
+        handoff: "in_person",
+      };
+      makeTask(pub, { ...base, note: "一份午餐，请到楼下当面交接" });
+      makeTask(pub, {
+        ...base,
+        mode: "twostep",
+        reward1: 20,
+        reward2: 10,
+        handoffPlace: "45甲楼一层值班台旁（示例）",
+        handoffTime: "双方匹配后在聊天中约定，预计 20 分钟后",
+        note: "先匹配两段，再去取餐",
+      });
+      makeTask(pub, {
+        ...base,
+        service: "canteen_buy",
+        pickup: "农园食堂",
+        merchant: "示例窗口：一份盖饭",
+        mealBudget: 180,
+        reward: 25,
+        note: "餐费预算 18 元，跑腿费另算",
+      });
+      db.seeded = true;
+      return "已加载外卖、接力和食堂示例，以及演示审核员";
+    });
   }
-  function resetAll() { localStorage.removeItem(KEY); sessionStorage.removeItem(SESSION); db = empty(); }
-  function demoUsers() { reload(); return Object.values(db.users); }
-  function switchTo(id) { if (db.users[id]) sessionStorage.setItem(SESSION, id); }
-
-  window.Store = {
-    me, user, total, sendCode, login, logout, updateProfile, recharge, withdraw,
-    listTasks, task, canAccept, publish, accept, cancel, deliver, confirm, propose, acceptProposal,
-    abandon, report, messages, sendMessage, chatOpen, ledger, seedDemo, resetAll, demoUsers, switchTo, KEY
+  function metrics() {
+    load();
+    admin();
+    const tasks = Object.values(db.tasks),
+      done = tasks.filter((t) => t.status === "completed"),
+      picked = tasks.filter((t) => t.runnerId),
+      arrived = done.filter((t) => t.arrivedAt && t.acceptedAt);
+    const count = {};
+    done.forEach((t) => {
+      count[t.publisherId] = (count[t.publisherId] || 0) + 1;
+    });
+    return {
+      total: tasks.length,
+      completed: done.length,
+      matched: picked.length,
+      disputes: Object.values(db.cases).filter((c) => c.type === "order")
+        .length,
+      late: tasks.filter(late).length,
+      stored: tasks.filter((t) => t.photos.storage || t.status === "stored")
+        .length,
+      absent: Object.values(db.cases).filter((c) => c.kind === "absent").length,
+      wrong: Object.values(db.cases).filter((c) => c.kind === "wrong").length,
+      averageMinutes: arrived.length
+        ? Math.round(
+            arrived.reduce(
+              (s, t) =>
+                s + (t.arrivedAt - (t.deadline - t.limitMin * 60000)) / 60000,
+              0,
+            ) / arrived.length,
+          )
+        : 0,
+      laborPaid: tasks.reduce((s, t) => s + (t.settlement?.labor || 0), 0),
+      repeatPublishers: Object.values(count).filter((n) => n > 1).length,
+    };
+  }
+  return {
+    KEY,
+    me: () => {
+      load();
+      return copy(current());
+    },
+    total: (u) => u.topup + u.earnings + u.bonus,
+    spendable,
+    wallet: () => {
+      load();
+      const u = auth();
+      return {
+        topup: u.topup,
+        earnings: u.earnings,
+        bonus: u.bonus,
+        available: spendable(u),
+        locked: Object.values(db.tasks)
+          .filter((t) => t.publisherId === u.id)
+          .reduce((s, t) => s + held(t.escrow.labor) + held(t.escrow.meal), 0),
+      };
+    },
+    sendCode,
+    login,
+    loginVerified,
+    logout: () => sessionStorage.removeItem(SESSION),
+    updateProfile,
+    recharge,
+    withdraw,
+    refundTopup,
+    publish,
+    accept,
+    pickup,
+    startDelivery,
+    notifyArrival,
+    arrive,
+    deliver,
+    confirm,
+    cancel,
+    abandon,
+    increaseBudget,
+    propose,
+    acceptProposal,
+    resumeNegotiation,
+    dispute,
+    report,
+    appeal,
+    resolveCase,
+    review,
+    messages,
+    sendMessage,
+    seedDemo,
+    metrics,
+    task: (id) => {
+      load();
+      const t = db.tasks[id];
+      return t ? projection(t, current()) : null;
+    },
+    listTasks: () => {
+      load();
+      return Object.values(db.tasks)
+        .sort((a, b) => b.createdAt - a.createdAt)
+        .map((t) => projection(t, current(), true));
+    },
+    ledger: () => {
+      load();
+      const u = auth();
+      return copy(db.ledger.filter((l) => l.userId === u.id));
+    },
+    notices: () => {
+      load();
+      const u = current();
+      return copy(
+        u ? db.notices.filter((n) => n.userId === u.id).slice(0, 60) : [],
+      );
+    },
+    readNotices: () =>
+      change(() => {
+        const u = auth();
+        db.notices
+          .filter((n) => n.userId === u.id)
+          .forEach((n) => (n.read = true));
+      }),
+    cases: () => {
+      load();
+      const u = auth();
+      return Object.values(db.cases)
+        .filter(
+          (c) =>
+            u.role === "admin" ||
+            c.userId === u.id ||
+            c.targetId === u.id ||
+            (c.type === "order" && party(get(c.taskId), u)),
+        )
+        .sort((a, b) => b.createdAt - a.createdAt)
+        .map((c) => {
+          const item = copy(c),
+            t = c.taskId ? get(c.taskId) : null;
+          if (t && !live(t) && u.role !== "admin" && u.id !== t.publisherId) {
+            item.evidence = null;
+            item.detail = "订单已结束，私人证据查看权限已关闭";
+          }
+          return item;
+        });
+    },
+    quote: (service, type) => {
+      load();
+      const values = Object.values(db.tasks)
+        .filter(
+          (t) =>
+            t.service === service &&
+            t.type === Number(type) &&
+            t.status === "completed",
+        )
+        .slice(-30)
+        .map((t) => t.settlement.labor)
+        .sort((a, b) => a - b);
+      return values.length
+        ? {
+            count: values.length,
+            median: values[Math.floor(values.length / 2)],
+          }
+        : null;
+    },
+    demoUsers: () => {
+      load();
+      return C.DEMO_MODE && C.AUTH_MODE === "demo"
+        ? Object.values(db.users).map((u) => ({
+            id: u.id,
+            nickname: u.nickname,
+            building: u.building,
+            floor: u.floor,
+            role: u.role,
+            email: u.email,
+          }))
+        : [];
+    },
+    switchTo: (id) => {
+      load();
+      if (!C.DEMO_MODE || C.AUTH_MODE !== "demo" || !db.users[id])
+        fail("无法切换演示身份");
+      sessionStorage.setItem(SESSION, id);
+    },
+    exportMine: () => {
+      load();
+      const u = auth();
+      return JSON.stringify(
+        {
+          user: copy(u),
+          ledger: db.ledger.filter((l) => l.userId === u.id),
+          tasks: Object.values(db.tasks)
+            .filter((t) => party(t, u))
+            .map((t) => projection(t, u)),
+        },
+        null,
+        2,
+      );
+    },
+    resetAll: () => {
+      if (!C.DEMO_MODE || C.AUTH_MODE !== "demo") fail("仅演示模式支持重置");
+      localStorage.removeItem(KEY);
+      sessionStorage.removeItem(SESSION);
+    },
+    revision: () => {
+      load();
+      return db.revision;
+    },
   };
-})();
+});

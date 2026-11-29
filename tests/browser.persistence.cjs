@@ -1,0 +1,124 @@
+// Separate browser contexts represent separate phones. Uses fake email, a real HTTP service and a file database.
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+const { chromium } = require("playwright");
+const { createDatabase } = require("../server/database.cjs");
+const { createBusinessService } = require("../server/business.cjs");
+const { createAuthService } = require("../server/auth.cjs");
+const { createHttpServer } = require("../server/http.cjs");
+const root = path.join(__dirname, "..");
+
+(async () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "lanlewa-browser-data-"));
+  const filename = path.join(directory, "data.sqlite"), sent = new Map(), errors = [];
+  let database, server, origin, port = 0;
+  async function start() {
+    database = createDatabase(filename);
+    const auth = createAuthService({ sessionStore: database.sessionStore, sendCode: async (email, code) => sent.set(email, code) });
+    server = createHttpServer({ auth, business: createBusinessService({ database }), root, publicOrigin: "http://127.0.0.1" });
+    await new Promise((resolve) => server.listen(port, "127.0.0.1", resolve));
+    port = server.address().port;
+    origin = server.publicOrigin = "http://127.0.0.1:" + port;
+  }
+  async function stop() { await new Promise((resolve) => server.close(resolve)); database.close(); }
+  await start();
+  const browser = await chromium.launch({ channel: "msedge", headless: true });
+  const a = await browser.newContext({ viewport: { width: 390, height: 844 } });
+  const b = await browser.newContext({ viewport: { width: 390, height: 844 } });
+  const pub = await a.newPage(), runner = await b.newPage();
+  for (const page of [pub, runner]) {
+    page.setDefaultTimeout(10000);
+    page.on("pageerror", (error) => errors.push(error.message));
+    page.on("dialog", (dialog) => dialog.accept());
+  }
+  async function login(page, email, nickname) {
+    await page.goto(origin + "/#/login");
+    await page.getByLabel("校园邮箱", { exact: true }).fill(email);
+    await page.getByRole("button", { name: "获取验证码", exact: true }).click();
+    await page.getByText("验证码邮件已提交发送，请查看收件箱或垃圾邮件", { exact: true }).waitFor();
+    await page.getByLabel("验证码", { exact: true }).fill(sent.get(email));
+    await page.getByRole("button", { name: "登录 / 注册", exact: true }).click();
+    await page.waitForURL(/#\/me$/);
+    const profile = page.locator('form[data-form="profile"]');
+    await profile.locator('[name="nickname"]').fill(nickname);
+    await profile.locator('[name="building"]').selectOption("45甲楼");
+    await profile.locator('[name="floor"]').selectOption("3");
+    await profile.locator('[name="accessConfirmed"]').check();
+    await profile.getByRole("button", { name: "保存资料" }).click();
+    await page.getByText("资料已保存", { exact: true }).waitFor();
+  }
+  try {
+    await login(pub, "publisher@pku.edu.cn", "发布同学");
+    await login(runner, "runner@pku.edu.cn", "配送同学");
+    await runner.goto(origin + "/#/tasks");
+    await runner.getByRole("heading", { name: "任务大厅", exact: true }).waitFor();
+    await pub.locator('form[data-form="recharge"]').getByRole("button").click();
+    await pub.getByText("已添加 200 测试积分，没有实际扣款", { exact: true }).waitFor();
+    await pub.goto(origin + "/#/publish");
+    const form = pub.locator('form[data-form="publish"]');
+    await form.locator('[name="pickup"]').fill("南门外卖柜");
+    await form.locator('[name="merchant"]').fill("跨设备测试餐厅");
+    await form.locator('[name="locker"]').fill("A06");
+    await form.locator('[name="credential"]').fill("PRIVATE-4381");
+    await form.locator('[name="ready"]').check();
+    await form.getByRole("button", { name: "确认约定，发布任务" }).click();
+    await pub.waitForURL(/#\/task\//);
+    const orderUrl = pub.url(), id = orderUrl.split("/").at(-1);
+    await runner.waitForFunction((id) => Store.listTasks().some((t) => t.id === id), id);
+    assert.equal(await runner.evaluate(() => JSON.stringify(localStorage)), "{}");
+    await runner.goto(orderUrl);
+    assert.ok(!(await runner.locator("body").innerText()).includes("PRIVATE-4381"));
+    await runner.locator('[data-act="accept"]').click();
+    await runner.getByText("已接单，请按订单步骤履约", { exact: true }).waitFor();
+    await pub.waitForFunction((id) => Store.task(id)?.status === "accepted", id);
+    const chat = runner.locator('form[data-form="chat"]');
+    await chat.locator('[name="text"]').fill("收到，正在去取餐");
+    await chat.getByRole("button").click();
+    await pub.getByText("收到，正在去取餐", { exact: true }).waitFor();
+    const before = await pub.evaluate(() => ({ id: Store.me().id, balance: Store.wallet().available }));
+    await pub.evaluate(() => { localStorage.clear(); sessionStorage.clear(); });
+    await stop();
+    await start();
+    await pub.reload();
+    await pub.waitForFunction((id) => Store.task(id)?.status === "accepted", id);
+    assert.equal(await pub.evaluate(() => Store.me().id), before.id);
+    assert.equal(await pub.evaluate(() => Store.wallet().available), before.balance);
+    await pub.getByText("收到，正在去取餐", { exact: true }).waitFor();
+    const fresh = await browser.newContext();
+    const page = await fresh.newPage();
+    // A new device signs in via a new email code and receives the same server account.
+    await page.goto(origin + "/#/login");
+    await page.getByLabel("校园邮箱", { exact: true }).fill("publisher@pku.edu.cn");
+    await page.getByRole("button", { name: "获取验证码", exact: true }).click();
+    await page.getByText("验证码邮件已提交发送，请查看收件箱或垃圾邮件", { exact: true }).waitFor();
+    await page.getByLabel("验证码", { exact: true }).fill(sent.get("publisher@pku.edu.cn"));
+    await page.getByRole("button", { name: "登录 / 注册", exact: true }).click();
+    await page.waitForURL(/#\/tasks$/);
+    assert.equal(await page.evaluate(() => Store.me().id), before.id);
+    assert.equal(await page.evaluate(() => Store.wallet().available), before.balance);
+    assert.equal(await page.evaluate(() => localStorage.length), 0);
+    // A network failure must not create a locally successful order or clear the form.
+    await pub.goto(origin + "/#/me");
+    await pub.locator('form[data-form="profile"] [name="nickname"]').fill("尚未保存的昵称");
+    await a.setOffline(true);
+    await pub.getByRole("button", { name: "保存资料" }).click();
+    await pub.getByText("网络连接中断，请恢复连接后刷新；记录保存在服务器", { exact: true }).waitFor();
+    assert.equal(await pub.locator('form[data-form="profile"] [name="nickname"]').inputValue(), "尚未保存的昵称");
+    await a.setOffline(false);
+    await pub.reload();
+    await pub.locator('form[data-form="profile"]').waitFor();
+    assert.equal(await pub.locator('form[data-form="profile"] [name="nickname"]').inputValue(), "发布同学");
+    assert.ok(await pub.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    fs.mkdirSync(path.join(root, ".test-output"), { recursive: true });
+    await pub.screenshot({ path: path.join(root, ".test-output", "server-data-mobile.png"), fullPage: true });
+    assert.deepEqual(errors, []);
+    console.log("PASS 跨浏览器发布/接单/消息同步、服务器重启、清除浏览器存储、新设备登录、离线拒绝保存、手机布局；未发送外部邮件");
+  } finally {
+    await browser.close();
+    await stop();
+    if (path.dirname(path.resolve(directory)) === path.resolve(os.tmpdir()) && path.basename(directory).startsWith("lanlewa-browser-data-"))
+      fs.rmSync(directory, { recursive: true, force: true });
+  }
+})().catch((error) => { console.error(error); process.exitCode = 1; });

@@ -1,0 +1,25 @@
+[Unit]
+Description=Lanlewa campus relay
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User=lanlewa
+Group=lanlewa
+WorkingDirectory=/opt/lanlewa/current
+Environment=NODE_ENV=production
+EnvironmentFile=/etc/lanlewa/production.env
+ExecStart=/usr/local/bin/node server/index.cjs
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=60
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/lanlewa /var/backups/lanlewa
+
+[Install]
+WantedBy=multi-user.target

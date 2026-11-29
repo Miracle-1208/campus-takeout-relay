@@ -1,0 +1,34 @@
+{
+  "name": "lanlewa-campus-relay-demo",
+  "version": "0.2.0",
+  "private": true,
+  "engines": {
+    "node": ">=24"
+  },
+  "description": "校园外卖帮取与食堂配送前端试点原型",
+  "scripts": {
+    "test": "node --test tests/store.test.cjs tests/auth.test.cjs tests/mail.test.cjs tests/persistence.test.cjs",
+    "test:browser": "node tests/browser.smoke.cjs",
+    "test:static-browser": "node tests/run-static-browser.cjs",
+    "start": "node server/index.cjs",
+    "mail:check": "node scripts/mail.cjs check",
+    "mail:test": "node scripts/mail.cjs test",
+    "outlook:connect": "node scripts/outlook.cjs connect",
+    "outlook:check": "node scripts/outlook.cjs check",
+    "outlook:test": "node scripts/outlook.cjs test",
+    "test:mail-browser": "node tests/browser.auth.cjs",
+    "test:server-browser": "node tests/browser.persistence.cjs",
+    "db:backup": "node scripts/database.cjs backup",
+    "db:check": "node scripts/database.cjs check"
+  },
+  "devDependencies": {
+    "playwright": "1.65.1"
+  },
+  "optionalDependencies": {
+    "@azure/msal-node": "7.2.3",
+    "@azure/msal-node-extensions": "5.6.3"
+  },
+  "dependencies": {
+    "nodemailer": "10.6.1"
+  }
+}

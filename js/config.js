@@ -1,27 +1,99 @@
-// 全局配置：规则数值集中放在这里，方便协作者调整
-window.CONFIG = {
-  SIGNUP_BONUS: 50,          // 注册赠送积分（赠送积分不可提现）
-  POINTS_PER_YUAN: 10,       // 1 元 = 10 积分
-  INVITE_BATCH: 5,           // 每邀请 5 人
-  INVITE_REWARD: 100,        //   奖励 100 积分（视为赠送积分）
-  ABANDON_PENALTY: 20,       // 接单未完成扣 20 积分
-  BAN_STRIKES: 3,            // 短期内未完成次数达到该值即封禁
-  BAN_WINDOW_DAYS: 7,        // “短期”的天数
-  REPORTS_TO_REMOVE: 3,      // 被不同用户举报次数达到该值，帖子下架、发布者封禁
+// 试点参数。全部积分均为无现金价值的测试数据。
+(function () {
+const config = {
+  BRAND: "懒了蛙",
+  DEMO_MODE: true,
+  AUTH_MODE: "unconfigured", // Node 服务通过 runtime-config.js 改为真实邮件验证。
+  SIGNUP_BONUS: 50,
+  INVITE_BATCH: 5,
+  INVITE_REWARD: 100,
+  POINTS_PER_YUAN: 10,
   MIN_REWARD: 5,
+  MAX_ACTIVE_TASKS: 2,
+  DEFAULT_WAIT_MIN: 5,
+  RETENTION_DAYS: 7,
+  BAN_STRIKES: 3,
+  BAN_WINDOW_DAYS: 7,
+  RESTRICTION_DAYS: 7,
   EMAIL_RE: /^[A-Za-z0-9._%+-]+@(stu\.)?pku\.edu\.cn$/i,
-
-  GATES: ['东门', '南门', '西门', '西南门', '东南门', '小东门'],
+  GATES: ["南门外卖柜", "东门", "南门", "西门", "西南门", "东南门", "小东门"],
+  CANTEENS: [
+    "学一食堂",
+    "学五食堂",
+    "农园食堂",
+    "燕南食堂",
+    "家园食堂",
+    "其他食堂",
+  ],
   BUILDINGS: [
-    '28楼', '29楼', '30楼', '31楼', '32楼', '33楼', '34楼', '35楼', '36楼',
-    '37楼', '38楼', '39楼', '40楼', '41楼', '42楼', '43楼', '44楼', '45楼',
-    '45甲楼', '46楼', '47楼', '48楼', '畅春园', '畅春新园', '万柳'
+    "28楼",
+    "29楼",
+    "30楼",
+    "31楼",
+    "32楼",
+    "33楼",
+    "34楼",
+    "35楼",
+    "36楼",
+    "37楼",
+    "38楼",
+    "39楼",
+    "40楼",
+    "41楼",
+    "42楼",
+    "43楼",
+    "44楼",
+    "45楼",
+    "45甲楼",
+    "46楼",
+    "47楼",
+    "48楼",
+    "畅春园",
+    "畅春新园",
+    "万柳",
   ],
   MAX_FLOOR: 8,
-
   TASK_TYPES: {
-    1: { name: '校门 → 宿舍门口', short: '送到门口', sameFloor: true },
-    2: { name: '校门 → 宿舍楼下', short: '送到楼下', sameFloor: false },
-    3: { name: '宿舍楼下 → 宿舍门口', short: '楼下取上楼', sameFloor: true }
-  }
+    1: { name: "取餐点 → 宿舍门口", short: "送到门口", sameFloor: true },
+    2: { name: "取餐点 → 宿舍楼下", short: "送到楼下", sameFloor: false },
+    3: { name: "宿舍楼下 → 宿舍门口", short: "楼内帮送", sameFloor: true },
+  },
+  SERVICES: {
+    takeout: "外卖帮取",
+    canteen_buy: "食堂代买",
+    canteen_pickup: "食堂代取",
+  },
+  HANDOFFS: {
+    in_person: "本人当面领取",
+    delegate: "指定同学代收",
+    storage: "允许约定地点暂存",
+  },
+  STATUS: {
+    open: "待接单",
+    matched: "等待另一段匹配",
+    waiting_handoff: "等待楼下交接",
+    accepted: "已接单",
+    picked_up: "已取餐",
+    delivering: "配送中",
+    arrived: "已到达 · 待交接",
+    delivered: "已交付 · 待确认",
+    stored: "暂存待领",
+    negotiating: "协商中",
+    disputed: "争议处理中",
+    completed: "已结算",
+    cancelled: "已取消",
+  },
+  ISSUES: {
+    missing: "柜内无餐 / 原配送错误",
+    merchant: "商家错漏餐",
+    wrong: "取错餐 / 多单送反",
+    relay: "接力交接异常",
+    lost: "餐品丢失",
+    absent: "无人取餐",
+    late: "超时 / 失联",
+    other: "其他争议",
+  },
 };
+if (typeof module === "object" && module.exports) module.exports = config;
+else window.CONFIG = config;
+})();

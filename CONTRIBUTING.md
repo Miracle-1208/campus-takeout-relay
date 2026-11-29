@@ -6,9 +6,10 @@
 2. 把代码拉到本地：
 
    ```bash
-   git clone https://github.com/Miracle-1208/campus-takeout-relay.git
-   cd campus-takeout-relay
-   python -m http.server 8000   # 打开 http://localhost:8000
+   git clone --branch production https://github.com/Miracle-1208/campus-takeout-relay.git lazyfrog-production
+   cd lazyfrog-production
+   npm ci
+   npm start   # 打开 http://127.0.0.1:8787/
    ```
 
 不想用命令行的话，也可以用 [GitHub Desktop](https://desktop.github.com/)，选 “Clone a repository” 即可。
@@ -19,7 +20,7 @@
 2. 新建分支，名字写清楚做什么：`git checkout -b feat/chat-websocket`
 3. 修改、提交：`git add . && git commit -m "聊天改用 WebSocket"`
 4. 推送并在 GitHub 上开 Pull Request：`git push -u origin feat/chat-websocket`
-5. 至少一位同伴看过后再合并到 `main`
+5. 为正式版提交 PR 时选择 `production` 作为目标分支，至少一位同伴看过后再合并
 
 ## 分工建议
 
