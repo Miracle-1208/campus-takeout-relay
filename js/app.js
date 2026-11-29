@@ -82,9 +82,9 @@
       page = location.hash.split("/")[1] || "",
       unread = S.notices().filter((n) => !n.read).length;
     const link = (h, label) =>
-      `<a href="#/${h}" class="${page === h ? "cur" : ""}">${label}</a>`;
+      `<a href="#/${h}" class="${page === h ? "cur" : ""}" ${page === h ? 'aria-current="page"' : ""}>${label}</a>`;
     $("#topbar").innerHTML =
-      `<a class="logo" href="#/"><span class="logo-mark">${serviceIcon("takeout")}</span>${C.BRAND}<span class="campus-label">北京大学</span></a>${u ? `<nav>${link("tasks", "任务大厅")}${link("publish", "发布任务")}${link("mine", "我的任务")}${link("notifications", `消息${unread ? " · " + unread : ""}`)}${link("me", "我的")}${u.role === "admin" ? link("admin", "试点管理") : ""}</nav><a class="pts" href="#/me" title="可支付任务的测试积分"><span class="coin"></span>${S.spendable(u)}</a>` : '<nav><a href="#/tasks">任务大厅</a></nav><a class="btn small" href="#/login">登录 / 注册</a>'}`;
+      `<a class="logo" href="#/"><span class="logo-mark">${serviceIcon("takeout")}</span>${C.BRAND}<span class="campus-label">北京大学</span></a>${u ? `<nav aria-label="主导航">${link("tasks", "任务大厅")}${link("publish", "发布任务")}${link("mine", "我的任务")}${link("notifications", `消息${unread ? " · " + unread : ""}`)}${link("me", "我的")}${u.role === "admin" ? link("admin", "试点管理") : ""}</nav><a class="pts" href="#/me" title="可支付任务的测试积分"><span class="coin"></span>${S.spendable(u)}</a>` : '<nav><a href="#/tasks">任务大厅</a></nav><a class="btn small" href="#/login">登录 / 注册</a>'}`;
   }
   const pages = {};
   function serviceIcon(kind) {
