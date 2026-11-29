@@ -40,7 +40,7 @@
     `<label class="check"><input type="checkbox" name="${name}" ${checked ? "checked" : ""}><span>${label}</span></label>`;
   const button = (act, label, ghost = false, attrs = "") =>
     `<button type="button" class="btn ${ghost ? "ghost" : ""}" data-act="${act}" ${attrs}>${label}</button>`;
-  const empty = (text) => `<div class="empty">${text}</div>`;
+  const empty = (text) => `<div class="empty"><span class="empty-doodle" aria-hidden="true">${frogMark()}</span><p>${text}</p></div>`;
   const badge = (t) =>
     `<span class="tag ${t.status}">${C.STATUS[t.status]}</span>${t.late && !ended(t) ? '<span class="tag overdue">已超时 · 可协商</span>' : ""}`;
   const route = (type, size = "") => {
@@ -82,18 +82,65 @@
       page = location.hash.split("/")[1] || "",
       unread = S.notices().filter((n) => !n.read).length;
     const link = (h, label) =>
-      `<a href="#/${h}" class="${page === h ? "cur" : ""}">${label}</a>`;
+      `<a href="#/${h}" class="${page === h ? "cur" : ""}" ${page === h ? 'aria-current="page"' : ""}>${label}</a>`;
     $("#topbar").innerHTML =
-      `<a class="logo" href="#/"><span class="logo-mark">${serviceIcon("takeout")}</span>${C.BRAND}<span class="campus-label">北京大学</span></a>${u ? `<nav>${link("tasks", "任务大厅")}${link("publish", "发布任务")}${link("mine", "我的任务")}${link("notifications", `消息${unread ? " · " + unread : ""}`)}${link("me", "我的")}${u.role === "admin" ? link("admin", "试点管理") : ""}</nav><a class="pts" href="#/me" title="可支付任务的测试积分"><span class="coin"></span>${S.spendable(u)}</a>` : '<nav><a href="#/tasks">任务大厅</a></nav><a class="btn small" href="#/login">登录 / 注册</a>'}`;
+      `<a class="logo" href="#/"><span class="logo-mark">${frogMark()}</span><span class="brand-name">${C.BRAND}</span></a>${u ? `<nav aria-label="桌面导航">${link("", "首页")}${link("tasks", "任务大厅")}${link("mine", "我的任务")}${link("notifications", `消息${unread ? " · " + unread : ""}`)}${link("me", "我的")}${u.role === "admin" ? link("admin", "试点管理") : ""}</nav><a class="btn small topbar-publish" href="#/publish">＋ 发布任务</a><a class="pts" href="#/me" title="可支付任务的测试积分"><span class="coin"></span>${S.spendable(u)}</a>` : `<nav aria-label="桌面导航">${link("", "首页")}${link("tasks", "任务大厅")}${link("rules", "使用规则")}</nav><a class="btn small" href="#/login">登录 / 注册 ${arrow}</a>`}`;
+    const mobileItems = [["", "首页", "home"], ["tasks", "接单", "tasks"], ["publish", "发一单", "plus"], ["notifications", "消息", "message"], ["me", "我的", "person"]];
+    $("#bottom-nav").innerHTML = mobileItems.map(([h, label, icon]) => {
+      const current = page === h || (h === "me" && ["mine", "admin"].includes(page));
+      return `<a href="#/${h}" class="${h === "publish" ? "nav-publish " : ""}${current ? "cur" : ""}" ${current ? 'aria-current="page"' : ""}><span class="nav-icon">${navIcon(icon)}${h === "notifications" && unread ? `<i class="nav-dot" aria-label="${unread} 条未读消息"></i>` : ""}</span><span>${label}</span></a>`;
+    }).join("");
+    $("#bottom-nav").hidden = page === "login";
   }
   const pages = {};
+  function frogMark() {
+    return '<svg viewBox="0 0 64 56" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 25C2 3 29-2 31 17 35-2 62 5 54 26 72 59-8 58 10 25Z" fill="var(--frog-body)"/><path d="M12 39c10 14 32 13 42-1" stroke="var(--frog-detail)" opacity=".5"/><ellipse cx="20" cy="18" rx="3" ry="4" fill="currentColor" stroke="none"/><ellipse cx="44" cy="18" rx="3" ry="4" fill="currentColor" stroke="none"/><path d="M24 34q8 8 16-1"/><path d="m29 37 1 3m5-2-1 3" stroke-width="1.2"/><ellipse cx="15" cy="31" rx="5" ry="2.7" fill="#edaa93" stroke="none"/><ellipse cx="49" cy="31" rx="5" ry="2.7" fill="#edaa93" stroke="none"/></svg>';
+  }
+  function navIcon(kind) {
+    const paths = {
+      home: '<path d="m4 13 12-9 12 10M7 12l1 16 18-1 1-14"/><path d="m13 27 1-9 6 1 1 8"/>',
+      tasks: '<path d="m7 4 19 1-1 23-5-2-4 2-4-2-5 2Z" fill="#f8e9b7"/><path d="m12 11 9 1m-9 5 8-1m-8 7 4-1"/>',
+      plus: '<path d="m16 6-1 21M5 16l22-1"/>',
+      message: '<path d="M5 23C-2 7 13 1 24 7c12 9 1 22-11 18l-8 4 2-6Z" fill="#e7edda"/><path d="M10 15h.1m6 0h.1m6 0h.1" stroke-width="3"/>',
+      person: '<path d="M23 10c0 10-14 10-14 0s15-10 14 0ZM4 28c0-15 24-14 25-1-8 3-17 3-25 1Z"/>',
+    };
+    return `<svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths[kind] || paths.home}</svg>`;
+  }
+  function frogDelivery() {
+    return `<svg class="frog-delivery" viewBox="0 0 420 310" fill="none" stroke="#37382e" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <path d="M56 265c61-10 248-13 318-1" stroke="#c1c7a5" stroke-dasharray="3 7"/>
+      <path d="m55 78 5-15 6 13 15 4-14 6-4 14-7-13-14-4Z" fill="var(--primary)" transform="rotate(-10 60 80)"/>
+      <path d="m351 177 4-11 4 11 12 5-12 3-5 11-2-12-11-4Z" fill="var(--primary)"/>
+      <path d="m88 202-16-6m12 16-16 2m273-111 12-8m-9 18 16-1" stroke="#929e79"/>
+      <path d="M138 203c-16 13-28 40-16 49 11 6 32 1 45-10m96-40c24 1 43 26 35 39-5 12-25 12-47-3" fill="var(--frog-body)"/>
+      <path d="M137 167c-9 34-9 59 13 75 17 11 94 11 112-3 17-17 14-47-1-70" fill="var(--frog-body)"/>
+      <path d="M165 174c-19 23-22 58 8 66 35 12 67 1 66-20 0-21-14-41-25-49" fill="var(--frog-belly)" stroke="none"/>
+      <path d="M118 107c-18-54 54-75 73-23 17-54 92-37 77 18 38 15 44 54 12 76-31 21-129 22-162-2-33-22-26-55 0-69Z" fill="var(--frog-body)"/>
+      <path d="M121 101c-11-41 40-52 58-22m33-1c24-30 60-13 54 18" stroke="var(--frog-highlight)" stroke-width="5"/>
+      <path d="M111 155c-1 34 155 49 181-4" stroke="var(--frog-detail)" stroke-width="1.4"/>
+      <ellipse cx="151" cy="101" rx="7" ry="10" fill="#37382e" stroke="none"/><ellipse cx="238" cy="101" rx="7" ry="10" fill="#37382e" stroke="none"/>
+      <path d="m149 97 1-2m86 2 1-2" stroke="#fffdf4" stroke-width="3"/>
+      <ellipse cx="131" cy="139" rx="14" ry="7" fill="#eaa88d" stroke="none"/><ellipse cx="258" cy="139" rx="14" ry="7" fill="#eaa88d" stroke="none"/>
+      <path d="M178 141q18 18 36-2"/><path d="m187 149 2 4m10-3-1 4" stroke-width="1.6"/>
+      <path d="M184 188q30-8 59 0l13 76q-38 10-80 0Z" fill="var(--bag)"/>
+      <path d="M198 190c-6-31 29-32 29-2"/><path d="m185 198 48-2 10 59" stroke="var(--bag-detail)" stroke-width="1.4"/>
+      <path d="M205 224c-5-14-20-4-7 7l11 8 10-10c12-13-5-21-11-5" fill="#fff7db" stroke-width="2"/>
+      <path d="M145 184c-25 8-4 36 16 29l22-10c10-7 7-22-4-22-10 1-13 9-20 10" fill="var(--frog-body)"/>
+      <path d="M263 181c25-5 29 20 9 31-12 6-27 2-33-7-7-12 3-21 13-15" fill="var(--frog-body)"/>
+      <path d="M124 248c-18-5-35 3-29 12 7 6 45 8 61 0m104-13c18-6 35-1 35 7 0 11-36 13-49 7" fill="var(--frog-body)"/>
+      <path d="m108 256 5 3m10-3 3 4m145-4 3 4m10-5 2 3" stroke-width="1.4"/>
+      <path d="M301 43c-8-16 7-33 32-31 25-4 45 5 45 21 6 14-12 28-39 23l-15 12 1-14c-11 0-20-4-24-11Z" fill="#fffdf4" stroke-width="2"/>
+      <path d="m321 33 9 4 11-10m12 1 7 10" stroke="#6a8057"/>
+      <path d="m78 125 9-3m-5-6 2 13M316 232l9 1m-4-5-1 10" stroke="#aa9980" stroke-width="1.8"/>
+    </svg>`;
+  }
   function serviceIcon(kind) {
     const shapes = {
       takeout:
-        '<path d="M11 17h26l3 25H8l3-25Z" fill="currentColor" opacity=".12"/><path d="M11 17h26l3 25H8l3-25Z"/><path d="M17 19v-8a7 7 0 0 1 14 0v8"/><path d="M18 29c3 5 9 5 12 0"/>',
+        '<path d="m10 17 27-1 3 26-32 1 2-26Z" fill="var(--bag)"/><path d="M17 19c-3-22 17-22 15-1"/><path d="m13 22-1 15" stroke="#fff7dc"/><path d="M19 29c2 5 8 6 11 0"/><path d="m17 27 .1.1m15-.1.1.1"/>',
       canteen_buy:
-        '<path d="M6 25h36c-1 11-8 17-18 17S7 36 6 25Z" fill="currentColor" opacity=".12"/><path d="M6 25h36c-1 11-8 17-18 17S7 36 6 25Z"/><path d="M4 25h40M16 43h16M27 17 39 4M21 17 31 4M13 9c-4 5 4 6 0 11"/>',
-      up: '<path d="M7 41h11V30h11V19h12"/><path d="M10 23V8m-5 5 5-5 5 5"/><rect x="26" y="5" width="15" height="14" rx="2" fill="currentColor" opacity=".12"/><rect x="26" y="5" width="15" height="14" rx="2"/><path d="M31 5v5h5V5"/>',
+        '<path d="M7 25c-3-12 32-15 34-1" fill="#fffdf3"/><path d="m6 25 36-1c-2 24-32 24-36 1Z" fill="var(--secondary-soft)"/><path d="m4 25 40-1M17 43l15-1M27 19 39 5M22 18 32 4M12 7c-5 6 4 7-1 12"/><path d="m17 32 2 2m10-2 2 1" stroke-width="3"/><path d="m22 37 4-.2" stroke-width="1.5"/>',
+      up: '<path d="m6 42 12-.5-.5-11 12-.5-.5-12 13-.5"/><path d="M11 24 10 7m-5 7 5-7 6 6"/><path d="m27 5 14 1-1 13-14-1Z" fill="#bcd5a7"/><path d="m31 6 1 5 4-.2 .5-4"/><path d="m32 15 4 .2" stroke-width="1.5"/>',
     };
     return `<svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${shapes[kind === "canteen_pickup" ? "canteen_buy" : kind] || shapes.takeout}</svg>`;
   }
@@ -130,22 +177,22 @@
       ? all.filter((t) => t.isParty && !ended(t) && t.status !== "open").length
       : 0;
     return `<section class="campus-home">
-      <div class="home-intro"><h1>外卖到了，<span>找人帮取。</span></h1></div>
+      <div class="home-intro"><div class="home-intro-copy"><h1>那些不想<br><span>取外卖的日子</span></h1></div><div class="home-illustration">${frogDelivery()}</div></div>
       <section class="service-section" aria-label="发布帮取任务">
         ${[
-          ["takeout", "外卖帮取", "校门、外卖柜 → 宿舍", "帮我取外卖"],
-          ["canteen_buy", "食堂带饭", "买好一份，顺路带回", "帮我带份饭"],
-          ["up", "楼内帮送", "宿舍楼下 → 房间门口", "帮我送上楼"],
+          ["takeout", "外卖帮取", "帮我取外卖"],
+          ["canteen_buy", "食堂带饭", "帮我带份饭"],
+          ["up", "楼内帮送", "帮我送上楼"],
         ]
           .map(
-            ([id, title, text, action]) =>
-              `<a class="service-entry" href="#/publish/${id}" aria-label="${action}"><span class="service-icon">${serviceIcon(id)}</span><div class="service-copy"><h2>${title}</h2><p>${text}</p></div><span class="service-go">${arrow}</span></a>`,
+            ([id, title, action]) =>
+              `<a class="service-entry service-${id}" href="#/publish/${id}" aria-label="${action}"><span class="service-icon">${serviceIcon(id)}</span><div class="service-copy"><h2>${title}</h2></div><span class="service-go">${arrow}</span></a>`,
           )
           .join("")}
       </section>
       ${ongoing ? `<a class="home-progress" href="#/mine"><span>你有 <b>${ongoing}</b> 单进行中</span><span>查看进度 ${arrow}</span></a>` : ""}
       <section class="home-orders" aria-labelledby="home-orders-title">
-        <div class="home-orders-heading"><div><h2 id="home-orders-title">顺路接一单</h2><span>${open.length} 单待接</span></div><a href="#/tasks">任务大厅 ${arrow}</a></div>
+        <div class="home-orders-heading"><div><h2 id="home-orders-title">顺路接一单<span class="heading-doodle" aria-hidden="true">〰</span></h2><span class="waiting-count">${open.length} 单待接</span></div><a href="#/tasks">任务大厅 ${arrow}</a></div>
         <div class="home-tabs" aria-label="筛选待接任务">${Object.entries({
           all: "全部",
           takeout: "外卖帮取",
@@ -165,19 +212,19 @@
                 `<a class="home-task" href="#/task/${t.id}"><span class="home-task-icon">${serviceIcon(t.type === 3 ? "up" : t.service)}</span><div class="home-task-main"><span class="home-task-label">${C.SERVICES[t.service]}${t.step ? " · 接力第 " + t.step + " 段" : ""}</span><h3>${esc(t.pickup)} <span class="route-arrow">→</span> <span class="home-destination">${esc(t.building)} · ${t.type === 2 ? "楼下" : t.floor + " 层"}</span></h3><p>${C.TASK_TYPES[t.type].short} · ${t.limitMin} 分钟内${C.TASK_TYPES[t.type].sameFloor ? " · 限同楼同层" : ""}</p></div><div class="home-task-reward"><strong>${t.reward}</strong><span>积分</span><small>查看任务 ${arrow}</small></div></a>`,
             )
             .join("") ||
-          `<div class="home-empty">${serviceIcon(homeFilter === "up" ? "up" : "takeout")}<h3>${open.length ? "这个分类暂时没有任务" : "暂时没有待接任务"}</h3><a href="#/publish">有外卖要取？发一单 ${arrow}</a></div>`
+          `<div class="home-empty"><h3>暂无任务</h3><a href="#/publish">发布任务 ${arrow}</a></div>`
         }</div>
       </section>
-      <footer class="home-footer"><span>懒了蛙 · 北京大学</span><div><a href="#/rules">使用规则</a><span>${A.real ? "在线试点 · 无真实付款" : "本地演示 · 无真实付款"}</span></div></footer>
+      <footer class="home-footer"><a href="#/rules">使用规则</a></footer>
     </section>`;
   };
   pages.login =
-    () => `<section class="login-page"><div class="login-content"><a class="login-back" href="#/">← 返回首页</a><span class="login-symbol">${serviceIcon("takeout")}</span><h1>校园邮箱登录</h1><p class="login-subtitle">用北大邮箱，和同学顺路带一份。</p><form class="entry-form" data-form="login">
+    () => `<section class="login-page"><a class="login-back" href="#/">← 返回首页</a><a class="login-brand" href="#/"><span>${frogMark()}</span>${C.BRAND}</a><div class="login-content"><span class="login-spark" aria-hidden="true">✦</span><span class="login-symbol">${serviceIcon("takeout")}</span><h1>校园邮箱登录</h1><form class="entry-form" data-form="login">
     <label class="entry-field"><span>校园邮箱</span><input name="email" type="email" required placeholder="你的邮箱 @pku.edu.cn" autocomplete="email"></label>
     <div class="entry-field"><label for="login-code">验证码</label><div class="entry-code"><input id="login-code" name="code" inputmode="numeric" maxlength="6" required placeholder="6 位验证码" autocomplete="one-time-code"><button type="button" data-act="send-code">获取验证码</button></div></div>
     <details class="entry-invite"><summary>有邀请码？</summary><label class="entry-field"><span class="sr-only">邀请码</span><input name="invite" maxlength="6" placeholder="邀请码（选填）"></label></details>
     <button class="entry-primary" type="submit">登录 / 注册</button><p class="entry-form-note">首次登录自动注册</p>
-  </form><p class="login-note"><a href="#/rules">使用规则</a><span>${A.real ? "在线试点 · 无真实付款" : "本地演示 · 无真实付款"}</span></p></div></section>`;
+  </form><span class="login-frog" aria-hidden="true">${frogMark()}</span></div><p class="login-note"><a href="#/rules">使用规则</a><span>${A.real ? "在线试点 · 无真实付款" : "本地演示 · 无真实付款"}</span></p></section>`;
   function taskRow(t) {
     return `<a class="task" href="#/task/${t.id}"><div class="task-route"><span class="type-label">${C.TASK_TYPES[t.type].short}</span></div><div class="task-main"><div class="task-meta">${C.SERVICES[t.service]} · #${t.shortId}${t.step ? " · 接力第 " + t.step + " 段" : ""}</div><div class="task-where">${where(t)}</div><div class="task-meta">限时 ${t.limitMin} 分钟 · ${esc(t.publisherName)}${C.TASK_TYPES[t.type].sameFloor ? " · 同楼同层" : ""}</div>${t.note ? `<div class="task-note">${esc(t.note)}</div>` : ""}</div><div class="task-side"><div class="reward"><span class="coin"></span>${t.reward}</div>${badge(t)}${t.mealBudget ? `<small>另锁餐费 ${t.mealBudget} 分</small>` : ""}</div></a>`;
   }
@@ -431,7 +478,7 @@
     const u = S.me(),
       w = S.wallet(),
       others = S.demoUsers().filter((x) => x.id !== u.id);
-    return `<section class="page me"><div class="col"><div class="eyebrow">个人中心 / 测试账户</div><h2>${esc(u.nickname)}</h2><p class="muted">${esc(u.email)}${u.role === "admin" ? " · 审核员" : ""}</p>${u.banned || u.restrictedUntil > Date.now() ? `<div class="banner">账号限制：${esc(u.banReason)}${u.restrictedUntil > Date.now() ? "<br>接单限制至 " + fmt(u.restrictedUntil) : ""}。可在下方申诉。</div>` : ""}<form class="form" data-form="profile">${input("nickname", "昵称", u.nickname, 'maxlength="16"')}<div class="grid2">${select("building", "宿舍楼", { "": "请选择", ...Object.fromEntries(C.BUILDINGS.map((x) => [x, x])) }, u.building)}${select("floor", "楼层", { "": "请选择", ...Object.fromEntries(Array.from({ length: C.MAX_FLOOR }, (_, i) => [i + 1, i + 1 + " 层"])) }, u.floor)}</div>${checkbox("accessConfirmed", "我确认符合所在宿舍区域的出入要求，不借接单进入受限区域", u.accessConfirmed)}<p class="note">送到门口暂按同楼同层匹配；房号只在订单内提供。</p><button class="btn">保存资料</button></form><h3 class="sub">测试积分账户</h3><div class="wallet"><div><span class="big-num">${w.available}</span><small>可支付任务</small></div><div><span class="num">${w.locked}</span><small>订单已锁定</small></div></div><p class="note">全部数值没有现金价值。</p><form data-form="recharge" class="form compact">${input("yuan", "模拟充值金额（1 元参考金额 = 10 测试积分）", 20, 'type="number" min="1" max="1000" required')}<button class="btn ghost">添加测试充值积分（不扣款）</button></form><div class="grid2"><form data-form="withdraw" class="form compact">${input("points", `可提现的接单收益（${w.earnings} 积分）`, 10, 'type="number" min="10" step="10" required')}<button class="btn ghost">模拟提现（不打款）</button></form><form data-form="refund-topup" class="form compact">${input("points", "未用充值余额退款积分", 10, 'type="number" min="10" step="10" required')}<button class="btn ghost">模拟原路退款</button></form></div><h3 class="sub">邀请同学</h3><p>邀请码 <b class="code">${u.inviteCode}</b> · 已邀请 ${u.invitedCount} 人。</p><p class="note">测试参数：注册赠 ${C.SIGNUP_BONUS}，每邀请 ${C.INVITE_BATCH} 人赠 ${C.INVITE_REWARD} 活动积分；正式额度待试点确定。</p><h3 class="sub">申诉与反馈</h3><form class="form" data-form="appeal"><label>申诉说明<textarea name="detail" maxlength="800" required placeholder="说明账号限制或处理结果需要复核的原因"></textarea></label><button class="btn ghost">提交人工复核</button></form></div><div class="col"><h3 class="sub">积分流水</h3><div class="ledger">${
+    return `<section class="page me"><div class="col"><div class="eyebrow">个人中心 / 测试账户</div><h2>${esc(u.nickname)}</h2><p class="muted">${esc(u.email)}${u.role === "admin" ? " · 审核员" : ""}</p>${u.banned || u.restrictedUntil > Date.now() ? `<div class="banner">账号限制：${esc(u.banReason)}${u.restrictedUntil > Date.now() ? "<br>接单限制至 " + fmt(u.restrictedUntil) : ""}。可在下方申诉。</div>` : ""}<a class="btn ghost profile-orders" href="#/mine">${navIcon("tasks")} 我的任务 ${arrow}</a><form class="form" data-form="profile">${input("nickname", "昵称", u.nickname, 'maxlength="16"')}<div class="grid2">${select("building", "宿舍楼", { "": "请选择", ...Object.fromEntries(C.BUILDINGS.map((x) => [x, x])) }, u.building)}${select("floor", "楼层", { "": "请选择", ...Object.fromEntries(Array.from({ length: C.MAX_FLOOR }, (_, i) => [i + 1, i + 1 + " 层"])) }, u.floor)}</div>${checkbox("accessConfirmed", "我确认符合所在宿舍区域的出入要求，不借接单进入受限区域", u.accessConfirmed)}<p class="note">送到门口暂按同楼同层匹配；房号只在订单内提供。</p><button class="btn">保存资料</button></form><h3 class="sub">测试积分账户</h3><div class="wallet"><div><span class="big-num">${w.available}</span><small>可支付任务</small></div><div><span class="num">${w.locked}</span><small>订单已锁定</small></div></div><p class="note">全部数值没有现金价值。</p><form data-form="recharge" class="form compact">${input("yuan", "模拟充值金额（1 元参考金额 = 10 测试积分）", 20, 'type="number" min="1" max="1000" required')}<button class="btn ghost">添加测试充值积分（不扣款）</button></form><div class="grid2"><form data-form="withdraw" class="form compact">${input("points", `可提现的接单收益（${w.earnings} 积分）`, 10, 'type="number" min="10" step="10" required')}<button class="btn ghost">模拟提现（不打款）</button></form><form data-form="refund-topup" class="form compact">${input("points", "未用充值余额退款积分", 10, 'type="number" min="10" step="10" required')}<button class="btn ghost">模拟原路退款</button></form></div><h3 class="sub">邀请同学</h3><p>邀请码 <b class="code">${u.inviteCode}</b> · 已邀请 ${u.invitedCount} 人。</p><p class="note">测试参数：注册赠 ${C.SIGNUP_BONUS}，每邀请 ${C.INVITE_BATCH} 人赠 ${C.INVITE_REWARD} 活动积分；正式额度待试点确定。</p><h3 class="sub">申诉与反馈</h3><form class="form" data-form="appeal"><label>申诉说明<textarea name="detail" maxlength="800" required placeholder="说明账号限制或处理结果需要复核的原因"></textarea></label><button class="btn ghost">提交人工复核</button></form></div><div class="col"><h3 class="sub">积分流水</h3><div class="ledger">${
       S.ledger()
         .slice(0, 80)
         .map(

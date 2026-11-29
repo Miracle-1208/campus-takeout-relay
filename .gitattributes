@@ -10,3 +10,4 @@
 /package*.json -text
 /LICENSE -text
 /release-manifest.json -text
+/assets/** -text

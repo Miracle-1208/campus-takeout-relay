@@ -8,6 +8,8 @@ const cookieName = "lanlewa_session";
 const assets = new Set([
   "/index.html",
   "/css/style.css",
+  "/css/sketch.css",
+  "/assets/fonts/lanlewa-hand.woff2",
   ...["config", "store", "remote-store", "media", "auth", "app"].map(
     (name) => "/js/" + name + ".js",
   ),
@@ -160,9 +162,11 @@ function createHttpServer({ auth, business, root, publicOrigin, trustedProxy = [
         ? "text/html"
         : pathname.endsWith(".css")
           ? "text/css"
-          : "text/javascript";
+          : pathname.endsWith(".woff2")
+            ? "font/woff2"
+            : "text/javascript";
       res.writeHead(200, {
-        "Content-Type": mime + "; charset=utf-8",
+        "Content-Type": mime + (mime === "font/woff2" ? "" : "; charset=utf-8"),
         "Cache-Control": "no-cache",
       });
       res.end(req.method === "HEAD" ? "" : contents);
