@@ -119,7 +119,7 @@
     return t;
   }
   const live = (t) => !CLOSED.has(t.status);
-  const spendable = (u) => u.topup + u.earnings;
+  const spendable = (u) => u.topup + u.earnings + (u.bonus ?? 0);
   function otherLeg(t) {
     return t.groupId
       ? Object.values(db.tasks).find(
@@ -187,31 +187,37 @@
   function lock(u, amount, note, t) {
     if (amount > spendable(u))
       fail(
-        `可用测试积分不足：需要 ${amount}，当前 ${spendable(u)}。赠送积分不可支付任务报酬`,
+        `可用测试积分不足：需要 ${amount}，当前 ${spendable(u)}`,
       );
     const topup = Math.min(u.topup, amount),
-      earnings = amount - topup;
+      earnings = Math.min(u.earnings, amount - topup),
+      bonus = amount - topup - earnings;
     credit(u, "topup", -topup, note, t);
     credit(u, "earnings", -earnings, note, t);
-    return { topup, earnings };
+    credit(u, "bonus", -bonus, note, t);
+    return { topup, earnings, bonus };
   }
-  const held = (p) => p.topup + p.earnings;
+  const held = spendable;
   function refund(u, p, amount, note, t) {
-    const earnings = Math.min(p.earnings, amount),
-      topup = amount - earnings;
+    const bonus = Math.min(p.bonus ?? 0, amount),
+      earnings = Math.min(p.earnings, amount - bonus),
+      topup = amount - bonus - earnings;
     if (topup > p.topup || amount < 0) fail("冻结积分不一致，请暂停操作");
     p.earnings -= earnings;
     p.topup -= topup;
+    p.bonus = (p.bonus ?? 0) - bonus;
     credit(u, "earnings", earnings, note, t);
     credit(u, "topup", topup, note, t);
+    credit(u, "bonus", bonus, note, t);
   }
   function payPart(t, p, amount, note) {
     const total = held(p);
     if (amount < 0 || amount > total) fail("结算金额超出冻结金额");
     refund(db.users[t.publisherId], p, total - amount, "退还未结算积分", t);
-    if (amount) credit(db.users[t.runnerId], "earnings", amount, note, t);
-    p.topup = 0;
-    p.earnings = 0;
+    const runner = db.users[t.runnerId];
+    credit(runner, "earnings", amount - p.bonus, note, t);
+    credit(runner, "bonus", p.bonus, note, t);
+    Object.assign(p, { topup: 0, earnings: 0, bonus: 0 });
   }
   function activeCount(id) {
     return Object.values(db.tasks).filter((t) => t.runnerId === id && live(t))
@@ -511,7 +517,7 @@
         : 0;
     if (reward + reward2 + mealBudget > spendable(u))
       fail(
-        `需锁定 ${reward + reward2 + mealBudget} 积分，赠分不能支付报酬。请先添加测试充值积分`,
+        `需锁定 ${reward + reward2 + mealBudget} 积分，请先补充余额`,
       );
     const handoffPlace = relay ? clean(f.handoffPlace, 100) : "",
       handoffTime = relay ? clean(f.handoffTime, 100) : "";
@@ -800,6 +806,7 @@
         p = lock(u, amount, "追加餐费预算", t);
       t.escrow.meal.topup += p.topup;
       t.escrow.meal.earnings += p.earnings;
+      t.escrow.meal.bonus = (t.escrow.meal.bonus ?? 0) + p.bonus;
       t.mealBudget += amount;
       event(t, `餐费预算追加 ${amount} 积分`, u.id);
     });
@@ -1179,7 +1186,7 @@
       load();
       return copy(current());
     },
-    total: (u) => u.topup + u.earnings + u.bonus,
+    total: spendable,
     spendable,
     wallet: () => {
       load();
