@@ -71,7 +71,8 @@ const sample = {
       await f.locator("[name=ready]").check();
       await f.locator("[name=locker]").fill("A06");
     }
-    await f.locator("[name=credential]").fill("PRIVATE-CODE-4381");
+    await f.getByText("补充取餐信息", { exact: true }).click();
+    await f.locator("[name=credential]:enabled").fill("PRIVATE-CODE-4381");
     if (extra.service === "canteen_buy")
       await f.locator("[name=mealBudget]").fill("120");
     await f.getByRole("button", { name: "确认约定，发布任务" }).click();
@@ -199,7 +200,7 @@ const sample = {
     );
     console.log("PASS 食堂预算、实际餐费凭证、取消退款、餐费单独结算");
 
-    const first = await publish({ relay: true });
+    const first = await publish({ relay: true, service: "canteen_pickup" });
     const secondHash = await page
       .locator(".relay-summary a")
       .getAttribute("href");

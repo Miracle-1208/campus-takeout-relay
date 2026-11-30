@@ -766,3 +766,30 @@ test("不能通过新接单覆盖另一段的争议状态，未交接第二段�
   assert.throws(() => S.pickup(first.id, checked), /关联接力段/);
   assertLedger(e);
 });
+
+test("上楼订单凭码发布，未接单可改楼下，保留原报酬", () => {
+  const { S, pub, runner } = setup();
+  const task = S.publish(form({ type: 1, originalPhoto: null, locker: "", waitMin: 0 }));
+  assert.equal(S.me().publishDefaults.room, "312");
+  assert.equal(task.waitMin, 0);
+  S.switchTo(runner);
+  assert.throws(() => S.downstairs(task.id), /发布者/);
+  S.switchTo(pub);
+  S.downstairs(task.id);
+  assert.equal(S.task(task.id).type, 2);
+  assert.equal(S.task(task.id).reward, task.reward);
+  assert.equal(S.task(task.id).private.room, "");
+});
+
+test("35楼上楼按下单时的门禁资料匹配", () => {
+  const { S, runner } = setup();
+  const profile = { building: "35楼", floor: 3, accessConfirmed: true };
+  assert.throws(() => S.updateProfile(profile), /性别/);
+  S.updateProfile({ ...profile, gender: "女" });
+  const task = S.publish(form({ type: 1 }));
+  S.switchTo(runner);
+  S.updateProfile({ ...profile, gender: "男" });
+  assert.throws(() => S.accept(task.id), /性别区域/);
+  S.updateProfile({ ...profile, gender: "女" });
+  S.accept(task.id);
+});

@@ -264,17 +264,24 @@
     const u = S.me();
     if (!u.building)
       return `<section class="page narrow"><h2>发布任务</h2><div class="banner">先填写宿舍信息，才能确定配送范围。<a href="#/me">填写资料</a></div></section>`;
-    return `<section class="page narrow publish-page"><div class="eyebrow">送到 ${esc(u.building)} · ${u.floor} 层</div><h2>发布任务</h2><p class="muted">可支付 ${S.spendable(u)} 测试积分。</p><form class="form" data-form="publish"><h3>服务与路线</h3>${select("service", "需要什么帮助", C.SERVICES, "takeout")}<div class="grid2">${select("mode", "配送方式", { single: "一段送达", twostep: "两步接力" }, "single")}<div data-visible="single">${select("type", "配送范围", Object.fromEntries(Object.entries(C.TASK_TYPES).map(([k, v]) => [k, v.name])), 2)}</div></div><div data-visible="relay" class="panel"><p>两位配送者提前匹配齐后才开始取餐。第一段由第二位接单者确认交接，第二段由收餐人确认。</p>${input("handoffPlace", "两段交接地点", "", 'maxlength="100" placeholder="如：本楼允许交接的值班台旁"')}${input("handoffTime", "约定交接时间", "", 'maxlength="100" placeholder="如：今天 12:20；双方接单后聊天确认"')}</div><div data-visible="pickup">${input("pickup", "取餐位置", "南门外卖柜", 'list="pickup-options" maxlength="80"')}<datalist id="pickup-options">${opt([...C.GATES, ...C.CANTEENS])}</datalist></div><div data-visible="door">${input("room", "宿舍房号（仅相关人员可见）", "", 'maxlength="12" placeholder="如 312"')}</div><h3>餐品与取餐凭证</h3><div class="grid2">${input("merchant", "商家 / 食堂窗口及餐品", "", 'maxlength="60" placeholder="如：农园某窗口，一份盖饭"')}${input("bags", "餐袋数量", 1, 'type="number" min="1" max="20" required')}</div><div data-visible="takeout" class="panel">${checkbox("ready", "我已确认外卖送达取餐点")}${fileField("originalPhoto", "原外卖平台的送达照片（推荐）")}${input("locker", "柜号 / 格口（没有照片时必填）", "", 'maxlength="60" placeholder="如：A 柜 06 格"')}</div><div class="panel"><p class="note">下列信息按角色展示。请勿在公开备注中填写房号、电话或取餐码。</p>${input("credential", "取餐码 / 订单尾号（选填）", "", 'maxlength="100"')}${input("phoneTail", "取餐手机号后四位（选填）", "", 'inputmode="numeric" maxlength="4"')}<details><summary>柜机确实需要完整号码</summary><div class="form">${input("phoneFull", "完整手机号（选填）", "", 'inputmode="tel" maxlength="11"')}${checkbox("phoneConsent", "我确认确有需要，并同意向当前取餐人提供完整号码；订单结束后关闭其查看权限")}</div></details></div><h3>报酬与时限</h3><div data-visible="single">${input("reward", "跑腿费（测试积分）", 20, 'type="number" min="5" max="100000" required')}</div><div data-visible="relay" class="grid2">${input("reward1", "第一段跑腿费", 20, 'type="number" min="5" max="100000" required')}${input("reward2", "第二段跑腿费", 10, 'type="number" min="5" max="100000" required')}</div><p id="price-hint" class="note"></p><div data-visible="buy" class="panel">${input("mealBudget", "餐费预算（积分，10 分 = 1 元参考金额）", 180, 'type="number" min="1" max="10000" required')}<p class="note">餐费单独锁定，按实际凭证结算。超预算需先追加，不要求无约定垫资。</p></div><div class="grid2">${input("limitMin", "每段配送时限（分钟）", 30, 'type="number" min="5" max="180" required')}${select("waitMin", "到达后等待时间", { 3: "3 分钟", 4: "4 分钟", 5: "5 分钟" }, 5)}</div><h3>收餐与等待约定</h3>${select("handoff", "最终收餐方式", C.HANDOFFS, "in_person")}<div data-visible="delegate">${input("delegateEmail", "已注册代收同学的邮箱", "", 'type="email" placeholder="同学需先注册"')}</div>${checkbox("storageConsent", "本人同意必要时放在宿舍允许的约定暂存点（仍需确认领取）")}<div data-visible="storage">${input("storageLocation", "允许暂存的具体地点", "", 'maxlength="100" placeholder="请先确认宿舍允许"')}</div>${input("waitAgreement", "等待补偿 / 无人接餐时的约定", "超时后先联系双方，不自动扣费或视为签收", 'maxlength="200"')}<label>公开备注<textarea name="note" maxlength="200" rows="2" placeholder="餐品体积、配送要求等，不要写隐私凭证"></textarea></label><div class="sum">本次锁定 <b id="sum">20</b> 测试积分。<span id="sum-detail"></span></div><button class="btn">确认约定，发布任务</button></form></section>`;
+    const defaults = u.publishDefaults || {};
+    return `<section class="page narrow publish-page"><div class="eyebrow">送到 ${esc(u.building)} · ${u.floor} 层</div><h2>发布任务</h2><p class="muted">可支付 ${S.spendable(u)} 测试积分。</p><form class="form" data-form="publish"><h3>配送路线</h3>${select("service", "需要什么帮助", C.SERVICES, "takeout")}<div class="grid2"><span data-visible="relayOption">${select("mode", "配送方式", { single: "一段送达", twostep: "两步接力" }, "single")}</span><div data-visible="single">${select("type", "配送范围", Object.fromEntries(Object.entries(C.TASK_TYPES).map(([k, v]) => [k, v.name])), 2)}</div></div><div data-visible="relay" class="panel"><p>两位配送者提前匹配齐后才开始取餐。第一段由第二位接单者确认交接，第二段由收餐人确认。</p>${input("handoffPlace", "两段交接地点", "", 'maxlength="100" placeholder="如：本楼允许交接的值班台旁"')}${input("handoffTime", "约定交接时间", "", 'maxlength="100" placeholder="如：今天 12:20；双方接单后聊天确认"')}</div><div data-visible="pickup">${input("pickup", "取餐位置", defaults.pickups?.takeout || defaults.pickup || "南门外卖柜", 'list="pickup-options" maxlength="80"')}<datalist id="pickup-options">${opt([...C.GATES, ...C.CANTEENS])}</datalist></div><div data-visible="door">${input("room", "宿舍房号（仅相关人员可见）", defaults.building === u.building && defaults.floor === u.floor ? defaults.room : "", 'maxlength="12" placeholder="如 312"')}</div><h3>餐品与取餐凭证</h3><div class="grid2">${input("merchant", "商家 / 食堂窗口及餐品", "", 'maxlength="60" placeholder="如：农园某窗口，一份盖饭"')}${input("bags", "餐袋数量", 1, 'type="number" min="1" max="20" required')}</div><div data-visible="takeout" class="panel">${checkbox("ready", "我已确认外卖送达取餐点")}${select("proof", "取餐方式", {locker:"柜号 / 格口",credential:"凭证取餐",photo:"送达照片"}, "locker")}<div data-visible="locker">${input("locker", "柜号 / 格口", "", 'maxlength="60" required')}</div><div data-visible="credential">${input("credential", "取餐码 / 订单尾号", "", 'maxlength="100" required')}</div><div data-visible="photo">${fileField("originalPhoto", "原外卖平台送达照片")}</div></div><details class="panel"><summary>补充取餐信息</summary><p class="note">下列信息按角色展示。请勿在公开备注中填写房号、电话或取餐码。</p><div data-visible="extraCredential">${input("credential", "补充取餐凭证（选填）", "", 'maxlength="100"')}</div>${input("phoneTail", "取餐手机号后四位（选填）", "", 'inputmode="numeric" maxlength="4"')}<details><summary>柜机确实需要完整号码</summary><div class="form">${input("phoneFull", "完整手机号（选填）", "", 'inputmode="tel" maxlength="11"')}${checkbox("phoneConsent", "我确认确有需要，并同意向当前取餐人提供完整号码；订单结束后关闭其查看权限")}</div></details></details><h3>报酬与时限</h3><div data-visible="single">${input("reward", "跑腿费（测试积分）", 20, 'type="number" min="5" max="100000" required')}</div><div data-visible="relay" class="grid2">${input("reward1", "第一段跑腿费", 20, 'type="number" min="5" max="100000" required')}${input("reward2", "第二段跑腿费", 10, 'type="number" min="5" max="100000" required')}</div><p id="price-hint" class="note"></p><div data-visible="buy" class="panel">${input("mealBudget", "餐费预算（积分，10 分 = 1 元参考金额）", 180, 'type="number" min="1" max="10000" required')}<p class="note">餐费单独锁定，按实际凭证结算。超预算需先追加，不要求无约定垫资。</p></div><details><summary id="handoff-summary">送达约定</summary><div class="grid2">${input("limitMin", "每段配送时限（分钟）", defaults.limitMin || 30, 'type="number" min="5" max="180" required')}${select("waitMin", "到达后等待时间", { 0: "无需等待", 3: "3 分钟", 4: "4 分钟", 5: "5 分钟" }, defaults.waitMin || 0)}</div><h3>收餐与等待约定</h3>${select("handoff", "最终收餐方式", C.HANDOFFS, defaults.handoff || "in_person")}<div data-visible="delegate">${input("delegateEmail", "已注册代收同学的邮箱", "", 'type="email" placeholder="同学需先注册"')}</div>${checkbox("storageConsent", "本人同意必要时放在宿舍允许的约定暂存点（仍需确认领取）")}<div data-visible="storage">${input("storageLocation", "允许暂存的具体地点", "", 'maxlength="100" placeholder="请先确认宿舍允许"')}</div>${input("waitAgreement", "等待补偿 / 无人接餐时的约定", defaults.waitAgreement || "超时后先联系双方，不自动扣费或视为签收", 'maxlength="200"')}</details><details><summary>添加备注</summary><label>公开备注<textarea name="note" maxlength="200" rows="2" placeholder="餐品体积、配送要求等，不要写隐私凭证"></textarea></label></details><div class="sum">本次锁定 <b id="sum">20</b> 测试积分。<span id="sum-detail"></span></div><button class="btn">确认约定，发布任务</button></form></section>`;
   };
   function syncPublish() {
     const f = $('form[data-form="publish"]');
     if (!f) return;
     const e = f.elements,
-      service = e.service.value,
-      relay = e.mode.value === "twostep";
+      service = e.service.value;
+    if (service === "takeout") e.mode.value = "single";
+    const relay = e.mode.value === "twostep";
     if (service !== "takeout" && e.type.value === "3") e.type.value = "2";
     const type = relay ? 2 : Number(e.type.value),
       visible = {
+        locker: service === "takeout" && type !== 3 && e.proof.value === "locker",
+        credential: service === "takeout" && type !== 3 && e.proof.value === "credential",
+        photo: service === "takeout" && type !== 3 && e.proof.value === "photo",
+        extraCredential: service !== "takeout" || type === 3 || e.proof.value !== "credential",
+        relayOption: service !== "takeout",
         single: !relay,
         relay,
         pickup: type !== 3,
@@ -298,6 +305,8 @@
     $("#sum-detail").textContent = meal
       ? `跑腿费 ${labor || 0} + 餐费预算 ${meal}。`
       : "";
+    const wait = Number(e.waitMin.value);
+    $("#handoff-summary").textContent = `送达约定 · ${e.limitMin.value || "—"} 分钟 · ${wait ? "等 " + wait + " 分钟" : "无需等待"} · ${C.HANDOFFS[e.handoff.value]}`;
     const q = S.quote(service, type);
     $("#price-hint").textContent = q
       ? `同类已结算 ${q.count} 段，跑腿费中位数 ${q.median} 测试积分；可自主报价。`
@@ -341,6 +350,8 @@
           ? `<p class="muted">${esc(t.canAcceptReason)}</p>`
           : button("accept", "接下这一段"),
       );
+    if (t.isPublisher && !t.step && t.type === 1 && t.status === "open")
+      a.push(button("downstairs", "改送楼下（当面领取）", true));
     if (
       t.isPublisher &&
       ["open", "matched", "accepted", "waiting_handoff"].includes(t.status)
@@ -480,7 +491,7 @@
     const u = S.me(),
       w = S.wallet(),
       others = S.demoUsers().filter((x) => x.id !== u.id);
-    return `<section class="page me"><div class="col"><div class="eyebrow">个人中心 / 测试账户</div><h2>${esc(u.nickname)}</h2><p class="muted">${esc(u.email)}${u.role === "admin" ? " · 审核员" : ""}</p>${u.banned || u.restrictedUntil > Date.now() ? `<div class="banner">账号限制：${esc(u.banReason)}${u.restrictedUntil > Date.now() ? "<br>接单限制至 " + fmt(u.restrictedUntil) : ""}。可在下方申诉。</div>` : ""}<a class="btn ghost profile-orders" href="#/mine">${navIcon("tasks")} 我的任务 ${arrow}</a><form class="form" data-form="profile">${input("nickname", "昵称", u.nickname, 'maxlength="16"')}<div class="grid2">${select("building", "宿舍楼", { "": "请选择", ...Object.fromEntries(C.BUILDINGS.map((x) => [x, x])) }, u.building)}${select("floor", "楼层", { "": "请选择", ...Object.fromEntries(Array.from({ length: C.MAX_FLOOR }, (_, i) => [i + 1, i + 1 + " 层"])) }, u.floor)}</div>${checkbox("accessConfirmed", "我确认符合所在宿舍区域的出入要求，不借接单进入受限区域", u.accessConfirmed)}<p class="note">送到门口暂按同楼同层匹配；房号只在订单内提供。</p><button class="btn">保存资料</button></form><h3 class="sub">测试积分账户</h3><div class="wallet"><div><span class="big-num">${w.available}</span><small>可支付任务</small></div><div><span class="num">${w.locked}</span><small>订单已锁定</small></div></div><p class="note">全部数值没有现金价值。</p><form data-form="recharge" class="form compact">${input("yuan", "模拟充值金额（1 元参考金额 = 10 测试积分）", 20, 'type="number" min="1" max="1000" required')}<button class="btn ghost">添加测试充值积分（不扣款）</button></form><div class="grid2"><form data-form="withdraw" class="form compact">${input("points", `可提现的接单收益（${w.earnings} 积分）`, 10, 'type="number" min="10" step="10" required')}<button class="btn ghost">模拟提现（不打款）</button></form><form data-form="refund-topup" class="form compact">${input("points", "未用充值余额退款积分", 10, 'type="number" min="10" step="10" required')}<button class="btn ghost">模拟原路退款</button></form></div><h3 class="sub">邀请同学</h3><p>邀请码 <b class="code">${u.inviteCode}</b> · 已邀请 ${u.invitedCount} 人。</p><p class="note">测试参数：注册赠 ${C.SIGNUP_BONUS}，每邀请 ${C.INVITE_BATCH} 人赠 ${C.INVITE_REWARD} 活动积分；正式额度待试点确定。</p><h3 class="sub">申诉与反馈</h3><form class="form" data-form="appeal"><label>申诉说明<textarea name="detail" maxlength="800" required placeholder="说明账号限制或处理结果需要复核的原因"></textarea></label><button class="btn ghost">提交人工复核</button></form></div><div class="col"><h3 class="sub">积分流水</h3><div class="ledger">${
+    return `<section class="page me"><div class="col"><div class="eyebrow">个人中心 / 测试账户</div><h2>${esc(u.nickname)}</h2><p class="muted">${esc(u.email)}${u.role === "admin" ? " · 审核员" : ""}</p>${u.banned || u.restrictedUntil > Date.now() ? `<div class="banner">账号限制：${esc(u.banReason)}${u.restrictedUntil > Date.now() ? "<br>接单限制至 " + fmt(u.restrictedUntil) : ""}。可在下方申诉。</div>` : ""}<a class="btn ghost profile-orders" href="#/mine">${navIcon("tasks")} 我的任务 ${arrow}</a><form class="form" data-form="profile">${input("nickname", "昵称", u.nickname, 'maxlength="16"')}<div class="grid2">${select("building", "宿舍楼", { "": "请选择", ...Object.fromEntries(C.BUILDINGS.map((x) => [x, x])) }, u.building)}${select("floor", "楼层", { "": "请选择", ...Object.fromEntries(Array.from({ length: C.MAX_FLOOR }, (_, i) => [i + 1, i + 1 + " 层"])) }, u.floor)}</div><div data-gender ${u.building === "35楼" ? "" : "hidden"}>${select("gender", "35楼门禁匹配", {"":"请选择性别",男:"男",女:"女"}, u.gender)}</div>${checkbox("accessConfirmed", "我确认符合所在宿舍区域的出入要求，不借接单进入受限区域", u.accessConfirmed)}<p class="note">送到门口暂按同楼同层匹配；房号只在订单内提供。</p><button class="btn">保存资料</button></form><h3 class="sub">测试积分账户</h3><div class="wallet"><div><span class="big-num">${w.available}</span><small>可支付任务</small></div><div><span class="num">${w.locked}</span><small>订单已锁定</small></div></div><p class="note">全部数值没有现金价值。</p><form data-form="recharge" class="form compact">${input("yuan", "模拟充值金额（1 元参考金额 = 10 测试积分）", 20, 'type="number" min="1" max="1000" required')}<button class="btn ghost">添加测试充值积分（不扣款）</button></form><div class="grid2"><form data-form="withdraw" class="form compact">${input("points", `可提现的接单收益（${w.earnings} 积分）`, 10, 'type="number" min="10" step="10" required')}<button class="btn ghost">模拟提现（不打款）</button></form><form data-form="refund-topup" class="form compact">${input("points", "未用充值余额退款积分", 10, 'type="number" min="10" step="10" required')}<button class="btn ghost">模拟原路退款</button></form></div><h3 class="sub">邀请同学</h3><p>邀请码 <b class="code">${u.inviteCode}</b> · 已邀请 ${u.invitedCount} 人。</p><p class="note">测试参数：注册赠 ${C.SIGNUP_BONUS}，每邀请 ${C.INVITE_BATCH} 人赠 ${C.INVITE_REWARD} 活动积分；正式额度待试点确定。</p><h3 class="sub">申诉与反馈</h3><form class="form" data-form="appeal"><label>申诉说明<textarea name="detail" maxlength="800" required placeholder="说明账号限制或处理结果需要复核的原因"></textarea></label><button class="btn ghost">提交人工复核</button></form></div><div class="col"><h3 class="sub">积分流水</h3><div class="ledger">${
       S.ledger()
         .slice(0, 80)
         .map(
@@ -617,7 +628,7 @@
       if (f && ["takeout", "canteen_buy", "up"].includes(id)) {
         f.elements.service.value = id === "canteen_buy" ? id : "takeout";
         f.elements.type.value = id === "up" ? "3" : "2";
-        if (id === "canteen_buy") f.elements.pickup.value = "农园食堂";
+        if (id === "canteen_buy") f.elements.pickup.value = u.publishDefaults?.pickups?.canteen_buy || "农园食堂";
       }
       syncPublish();
     }
@@ -668,6 +679,7 @@
       await S.accept(taskId());
       toast("已接单，请按订单步骤履约");
     },
+    downstairs: async () => { if (confirm("改送楼下当面领取？跑腿费保持原约定。")) await S.downstairs(taskId()); },
     cancel: async () => {
       if (
         confirm(
@@ -783,6 +795,7 @@
     publish: async (f) => {
       const d = formData(f);
       d.originalPhoto = await readPhoto(f, "originalPhoto");
+      if (d.proof === "photo" && !d.originalPhoto) throw new Error("请选择送达照片");
       const t = await S.publish(d);
       toast("已发布并锁定测试积分");
       go("#/task/" + t.id);
@@ -891,9 +904,14 @@
   });
   document.addEventListener("input", (e) => {
     if (e.target.closest("form")) dirty = true;
+    if (e.target.name === "building" && e.target.form?.dataset.form === "profile") e.target.form.querySelector("[data-gender]").hidden = e.target.value !== "35楼";
     if (e.target.closest('form[data-form="publish"]')) syncPublish();
   });
   document.addEventListener("change", (e) => {
+    if (e.target.name === "service" && e.target.form?.dataset.form === "publish") {
+      const service = e.target.value;
+      e.target.form.elements.pickup.value = S.me().publishDefaults?.pickups?.[service] || (service === "takeout" ? "南门外卖柜" : "农园食堂");
+    }
     if (e.target.matches("[data-switch]") && e.target.value) {
       if (busy) return;
       M.close();
