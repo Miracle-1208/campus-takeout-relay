@@ -53,6 +53,8 @@
     `<label>${label}<input type="file" name="${name}" accept="image/*"></label>`;
   let timer,
     filter = "all",
+    taskSort = "near",
+    taskQuery = "",
     dirty = false,
     lastSignature = "",
     busy = false,
@@ -230,7 +232,8 @@
   }
   pages.tasks = () => {
     const u = S.me();
-    let tasks = S.listTasks().filter((t) => t.status === "open");
+    const all = S.listTasks();
+    let tasks = all.filter((t) => t.status === "open");
     if (filter === "can" && u) tasks = tasks.filter((t) => !t.canAcceptReason);
     else if (filter === "relay") tasks = tasks.filter((t) => t.groupId);
     else if (["door", "down", "up"].includes(filter))
@@ -239,7 +242,20 @@
       );
     else if (!["all", "can"].includes(filter))
       tasks = tasks.filter((t) => t.service === filter);
-    return `<section class="page">${u && !u.building ? '<div class="banner">请先填写宿舍楼和楼层。<a href="#/me">完善资料</a></div>' : ""}<div class="head"><div><h2>任务大厅</h2></div><a class="btn" href="#/publish">发布任务</a></div><p class="muted">每人同时最多接 ${C.MAX_ACTIVE_TASKS} 单，接力预约也计入上限。房号、照片和取餐码不在大厅展示。</p><div class="chips">${Object.entries(
+    const words = taskQuery.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    if (words.length) tasks = tasks.filter(t => {
+      const text = [t.pickup, t.building, C.SERVICES[t.service], C.TASK_TYPES[t.type].short, t.note, t.shortId].join(" ").toLowerCase();
+      return words.every(word => text.includes(word));
+    });
+    const sort = taskSort === "near" && !u?.building ? "latest" : taskSort;
+    if (sort === "high" || sort === "low")
+      tasks.sort((a, b) => sort === "high" ? b.reward - a.reward : a.reward - b.reward);
+    if (sort === "near") {
+      const onRoute = new Set(all.filter(t => t.isRunner && !ended(t)).map(t => t.building));
+      const rank = t => t.building === u.building ? 0 : onRoute.has(t.building) ? 1 : 2;
+      tasks.sort((a, b) => rank(a) - rank(b));
+    }
+    return `<section class="page">${u && !u.building ? '<div class="banner">请先填写宿舍楼和楼层。<a href="#/me">完善资料</a></div>' : ""}<div class="head"><div><h2>任务大厅</h2></div><a class="btn" href="#/publish">发布任务</a></div><p class="muted">每人同时最多接 ${C.MAX_ACTIVE_TASKS} 单，接力预约也计入上限。房号、照片和取餐码不在大厅展示。</p><form class="inline" data-form="taskSearch" role="search"><input type="search" name="query" aria-label="搜索悬赏" placeholder="搜取餐点、宿舍楼、任务编号…" maxlength="100" value="${esc(taskQuery)}"><button class="btn">搜索</button></form>${select("taskSort", "悬赏排序", { ...(u?.building ? {near:"顺路优先（同楼、配送途经楼）"} : {}), latest:"最新发布", high:"跑腿费从高到低", low:"跑腿费从低到高" }, sort)}<div class="chips">${Object.entries(
       {
         all: "全部",
         ...(u ? { can: "我能接的" } : {}),
@@ -258,7 +274,7 @@
       )
       .join(
         "",
-      )}</div><div class="list">${tasks.map(taskRow).join("") || empty("暂时没有符合条件的任务。可在“我的”加载演示任务。")}</div></section>`;
+      )}</div><div class="list">${tasks.map(taskRow).join("") || empty("没有匹配的悬赏，试试其他关键词或分类。")}</div></section>`;
   };
   pages.publish = () => {
     const u = S.me();
@@ -780,6 +796,7 @@
     },
   };
   const forms = {
+    taskSearch: async f => { taskQuery = f.elements.query.value.trim(); },
     login: async (f) => {
       const d = formData(f),
         r = await A.login(d.email, d.code, d.invite);
@@ -911,6 +928,11 @@
     if (e.target.name === "service" && e.target.form?.dataset.form === "publish") {
       const service = e.target.value;
       e.target.form.elements.pickup.value = S.me().publishDefaults?.pickups?.[service] || (service === "takeout" ? "南门外卖柜" : "农园食堂");
+    }
+    if (e.target.name === "taskSort") {
+      taskSort = e.target.value;
+      taskQuery = $('form[data-form="taskSearch"] input').value.trim();
+      dirty = false; render(); return;
     }
     if (e.target.matches("[data-switch]") && e.target.value) {
       if (busy) return;
