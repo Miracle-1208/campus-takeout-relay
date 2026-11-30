@@ -373,6 +373,8 @@
         `<div class="panel"><p>约定等待 ${t.waitMin} 分钟：<span class="timer" data-wait="${t.waitUntil}"></span></p><p class="note">${esc(t.waitAgreement)}</p>${button("deliver", t.step === 1 ? "拍摄楼下交接凭证" : "拍摄交付凭证")}${t.storageAllowed && t.step !== 1 ? button("store", "等待结束后，放入约定暂存点", true, `data-store-after="${t.waitUntil}"`) : '<p class="note">没有约定可用暂存点，请联系双方协调，勿随意放在楼道。</p>'}</div>`,
       );
     }
+    if ((t.isRunner || t.canConfirm || t.isPublisher) && t.waitUntil && ["delivered", "stored"].includes(t.status))
+      a.push(`<p>交付凭证已提交 · 约定等待 <span class="timer" data-wait="${t.waitUntil}"></span></p>`);
     if (t.canConfirm && ["delivered", "stored"].includes(t.status))
       a.push(
         button(
