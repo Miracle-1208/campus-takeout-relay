@@ -600,8 +600,8 @@
       );
       made.push(t);
     }
-    u.publishDefaults = { building: u.building, floor: u.floor, pickup: type === 3 ? u.publishDefaults?.pickup : pickup,
-      room, limitMin, waitMin, handoff, waitAgreement: made[0].waitAgreement };
+    u.publishDefaults = { building: u.building, floor: u.floor, pickups: { ...u.publishDefaults?.pickups, ...(type === 3 ? {} : { [service]: pickup }) },
+      room: room || (u.publishDefaults?.building === u.building && u.publishDefaults.floor === u.floor ? u.publishDefaults.room : ""), limitMin, waitMin, handoff, waitAgreement: made[0].waitAgreement };
     return made[0];
   }
   function publish(f) {

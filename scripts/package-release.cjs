@@ -7,6 +7,7 @@ const { spawnSync } = require("node:child_process");
 // Explicit allowlist: never package .env, databases, backups or node_modules.
 const files = [
   "index.html", "css/style.css", "package.json", "package-lock.json", "LICENSE",
+  "css/sketch.css", "assets/fonts/lanlewa-hand.woff2", "assets/fonts/OFL.txt", "assets/fonts/README.txt",
   ...["config", "store", "remote-store", "media", "auth", "app"].map(name => `js/${name}.js`),
   ...["auth", "business", "config", "database", "http", "index", "mail", "mail-error", "outlook", "qq"].map(name => `server/${name}.cjs`),
   "server/service.mjs",
