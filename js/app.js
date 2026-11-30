@@ -262,7 +262,7 @@
   };
   function pickupDefault(defaults, service) {
     const saved = defaults?.pickups?.[service];
-    if (service === "takeout") return saved && !C.CANTEENS.includes(saved) ? saved : "南门外卖柜";
+    if (service === "takeout") return saved && saved !== "东门外卖柜" && !C.CANTEENS.includes(saved) ? saved : "南门外卖柜";
     return saved || "农园食堂";
   }
   pages.publish = () => {
