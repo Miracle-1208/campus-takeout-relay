@@ -18,7 +18,7 @@ function fixture(t) {
   function start() {
     database = createDatabase(filename);
     auth = createAuthService({ now: () => time, sessionStore: database.sessionStore,
-      credentialStore: database.credentialStore, authTransaction: fn => database.transaction(fn, true),
+      credentialStore: database.credentialStore, usernameStore: database.usernameStore, authTransaction: fn => database.transaction(fn, true),
       sendCode: async (email, code) => sent.push({ email, code }) });
   }
   start();
@@ -151,4 +151,97 @@ test("密码接口要求同源请求，以当前会话确定账户且不返回�
   assert.equal(login.status,200);
   assert.equal((await login.json()).user.email,email);
   assert.equal((await fetch(origin+"/server/password.cjs")).status,404);
+});
+
+test("验证邮箱后可设置单字符账号名，汉字、数字、字母和表情均可登录", async t => {
+  const f = fixture(t);
+  for (const [i, username] of ["a", "蛙", "0", "🌟"].entries()) {
+    const who = "short-name-"+i+"@pku.edu.cn", first = await f.verify(who);
+    const saved = await f.auth.setPassword(first.token,password,null,"ip",username);
+    assert.equal(saved.username,username);
+    const logged = await f.auth.passwordLogin(username,password,"ip");
+    assert.equal(logged.user.email,who);
+    assert.equal(logged.username,username);
+  }
+  const count = f.sent.length;
+  f.restart();
+  assert.equal((await f.auth.passwordLogin("蛙",password,"ip")).user.email,"short-name-1@pku.edu.cn");
+  assert.equal((await f.auth.passwordLogin("Ａ",password,"ip")).user.email,"short-name-0@pku.edu.cn");
+  assert.equal(f.sent.length,count);
+});
+
+test("重名和规范化变体不能占用他人账号，失败不改密码或会话", async t => {
+  const f = fixture(t), a = await f.verify(), b = await f.verify("second@pku.edu.cn");
+  const saved = await f.auth.setPassword(a.token,password,null,"ip","A");
+  for (const name of ["a","Ａ"," A "])
+    await assert.rejects(f.auth.setPassword(b.token,nextPassword,null,"ip",name),{code:"USERNAME_TAKEN"});
+  assert.equal(f.database.credentialStore.get("second@pku.edu.cn"),undefined);
+  assert.equal(f.database.usernameStore.get("second@pku.edu.cn"),undefined);
+  assert.equal(f.auth.session(b.token).user.email,"second@pku.edu.cn");
+  assert.equal(f.auth.session(saved.token).username,"A");
+  assert.equal((await f.auth.passwordLogin("a",password,"ip")).user.email,email);
+});
+
+test("已有密码可以直接补充或修改账号名，原密码与用户资料保留", async t => {
+  const f = fixture(t), first = await f.verify();
+  const legacy = await f.auth.setPassword(first.token,password,null,"ip");
+  const originalHash = f.database.credentialStore.get(email), before = f.database.readState();
+  await assert.rejects(f.auth.setPassword(legacy.token,"",null,"ip","蛙"),{code:"REAUTH_REQUIRED"});
+  const added = await f.auth.setPassword(legacy.token,"",password,"ip","蛙");
+  assert.equal(f.database.credentialStore.get(email),originalHash);
+  assert.deepEqual(f.database.readState(),before);
+  assert.equal(f.auth.session(legacy.token),null);
+  const renamed = await f.auth.setPassword(added.token,"",password,"ip","7");
+  assert.equal(renamed.username,"7");
+  assert.equal(f.database.usernameStore.resolve("蛙"),undefined);
+  await assert.rejects(f.auth.passwordLogin("蛙",password,"ip"),{code:"INVALID_CREDENTIALS"});
+  assert.equal((await f.auth.passwordLogin("7",password,"ip")).user.email,email);
+  assert.equal((await f.auth.passwordLogin(email,password,"ip")).user.email,email);
+  f.advance(60000);
+  const recovered = await f.verify();
+  assert.equal(recovered.username,"7");
+  const reset = await f.auth.setPassword(recovered.token,nextPassword,null,"ip","7");
+  assert.equal(reset.username,"7");
+  assert.equal((await f.auth.passwordLogin("7",nextPassword,"ip")).user.email,email);
+});
+
+test("空白、隐形字符与邮箱格式不能作为账号名，32 个字符可保存", async t => {
+  const f = fixture(t), first = await f.verify();
+  for (const username of ["", "   ", "a b", "a@b", "\u200b", "\uFE0F", "a\n7", "a".repeat(33), 0])
+    await assert.rejects(f.auth.setPassword(first.token,password,null,"ip",username),{code:"INVALID_USERNAME"});
+  const saved = await f.auth.setPassword(first.token,password,null,"ip","蛙".repeat(32));
+  assert.equal([...saved.username].length,32);
+});
+
+test("账号名和邮箱共用密码尝试次数限制，切换大小写不能绕过", async t => {
+  const f = fixture(t), first = await f.verify();
+  await f.auth.setPassword(first.token,password,null,"ip","A");
+  for (let i=0;i<10;i++)
+    await assert.rejects(f.auth.passwordLogin(i%2 ? email : "Ａ","wrong","ip"),{code:"INVALID_CREDENTIALS"});
+  await assert.rejects(f.auth.passwordLogin("a",password,"other-ip"),{code:"TOO_MANY_REQUESTS"});
+  f.advance(15*60000);
+  assert.equal((await f.auth.passwordLogin("A",password,"ip")).user.email,email);
+});
+
+test("并发抢占同一个短账号名只有一个成功，另一个邮箱仍可设置其他名称", async t => {
+  const f = fixture(t), a = await f.verify(), b = await f.verify("second@pku.edu.cn");
+  const tokens = [a.token,b.token];
+  const results = await Promise.allSettled(tokens.map(token=>f.auth.setPassword(token,password,null,"ip","1")));
+  assert.equal(results.filter(r=>r.status==="fulfilled").length,1);
+  assert.equal(results.find(r=>r.status==="rejected").reason.code,"USERNAME_TAKEN");
+  const loser = results.findIndex(r=>r.status==="rejected");
+  const second = await f.auth.setPassword(tokens[loser],password,null,"ip","2");
+  assert.equal(second.username,"2");
+  assert.notEqual((await f.auth.passwordLogin("1",password,"ip")).user.email,second.user.email);
+});
+
+test("用户名和密码原子保存，写入失败不会留下已占用的名称", async t => {
+  const f = fixture(t), first = await f.verify();
+  const failing = createAuthService({now:()=>1800000000000, sessionStore:f.database.sessionStore,
+    credentialStore:f.database.credentialStore,usernameStore:f.database.usernameStore,
+    authTransaction:fn=>f.database.transaction(()=>{fn();throw new Error("simulated disk failure");},true)});
+  await assert.rejects(failing.setPassword(first.token,password,null,"ip","a"),/simulated disk failure/);
+  assert.equal(f.database.usernameStore.resolve("a"),undefined);
+  assert.equal(f.database.credentialStore.get(email),undefined);
+  assert.equal(f.auth.session(first.token).user.email,email);
 });

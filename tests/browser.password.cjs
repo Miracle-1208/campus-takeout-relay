@@ -16,10 +16,10 @@ const changed = "My second campus password!", recovered = "My recovered campus p
   const output = path.join(__dirname,"..",".test-output","password");
   fs.mkdirSync(output,{recursive:true});
   const sent=[],errors=[];
-  let database,server,context,otherContext,origin,port=0,time=Date.now(),mailUnavailable=false;
+  let database,auth,server,context,otherContext,origin,port=0,time=Date.now(),mailUnavailable=false,loginName="a";
   async function start() {
     database=createDatabase(path.join(directory,"data.sqlite"));
-    const auth=createAuthService({now:()=>time,sessionStore:database.sessionStore,credentialStore:database.credentialStore,
+    auth=createAuthService({now:()=>time,sessionStore:database.sessionStore,credentialStore:database.credentialStore,usernameStore:database.usernameStore,
       authTransaction:fn=>database.transaction(fn,true),sendCode:async(email,code)=>{
         if(mailUnavailable) throw new Error("fake mail outage"); sent.push({email,code});
       }});
@@ -36,11 +36,12 @@ const changed = "My second campus password!", recovered = "My recovered campus p
   }
   async function screenshot(page,name) {
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+    await page.evaluate(()=>window.scrollTo(0,0));
     await page.screenshot({path:path.join(output,name),fullPage:true});
   }
-  async function passwordLogin(page,value) {
+  async function passwordLogin(page,value,account=loginName) {
     await page.goto(origin+"/#/login");
-    await page.getByLabel("校园邮箱",{exact:true}).fill(email);
+    await page.getByLabel("账号名",{exact:true}).fill(account);
     await page.getByLabel("密码",{exact:true}).fill(value);
     await page.getByRole("button",{name:"登录",exact:true}).click();
   }
@@ -48,7 +49,7 @@ const changed = "My second campus password!", recovered = "My recovered campus p
     if(current) await page.getByLabel("当前密码",{exact:true}).fill(current);
     await page.getByLabel("新密码",{exact:true}).fill(value);
     await page.getByLabel("确认新密码",{exact:true}).fill(value);
-    await page.getByRole("button",{name:"保存密码",exact:true}).click();
+    await page.getByRole("button",{name:"保存账号与密码",exact:true}).click();
   }
   async function logout(page) {
     await page.goto(origin+"/#/me");
@@ -69,14 +70,16 @@ const changed = "My second campus password!", recovered = "My recovered campus p
     await page.getByRole("button",{name:"登录 / 注册",exact:true}).click();
     await page.waitForURL(/#\/password$/);
     assert.equal(await page.getByLabel("当前密码",{exact:true}).count(),0);
+    await page.getByLabel("账号名",{exact:true}).fill(loginName);
     await page.getByLabel("新密码",{exact:true}).fill(password);
     await page.getByLabel("确认新密码",{exact:true}).fill(changed);
-    await page.getByRole("button",{name:"保存密码",exact:true}).click();
+    await page.getByRole("button",{name:"保存账号与密码",exact:true}).click();
     await page.getByText("两次输入的密码不一致",{exact:true}).waitFor();
     await screenshot(page,"setup-mobile.png");
     await savePassword(page,password);
     await page.waitForURL(/#\/me$/);
-    await page.getByRole("link",{name:"修改登录密码",exact:true}).waitFor();
+    await page.getByRole("link",{name:"修改账号与密码",exact:true}).waitFor();
+    assert.equal(await page.evaluate(()=>Auth.username),"a");
     const identity=await page.evaluate(()=>Store.me().id);
     assert.equal(sent.length,1);
     const cookie=(await context.cookies()).find(c=>c.name==="lanlewa_session");
@@ -84,8 +87,8 @@ const changed = "My second campus password!", recovered = "My recovered campus p
     await logout(page);
     mailUnavailable=true;
     await passwordLogin(page,"wrong password value");
-    await page.getByText("邮箱或密码错误；尚未设置密码可先用邮箱验证码登录",{exact:true}).waitFor();
-    await passwordLogin(page,password);await page.waitForURL(/#\/me$/);
+    await page.getByText("账号名或密码错误；也可使用邮箱登录，或通过邮箱验证找回",{exact:true}).waitFor();
+    await passwordLogin(page,password,"Ａ");await page.waitForURL(/#\/me$/);
     assert.equal(await page.evaluate(()=>Store.me().id),identity);
     assert.equal(sent.length,1);
     opened=await open("other");otherContext=opened.c;const other=opened.page;
@@ -98,33 +101,59 @@ const changed = "My second campus password!", recovered = "My recovered campus p
     await otherContext.close();otherContext=null;
     await context.close();context=null;await stop();await start();
     opened=await open();context=opened.c;page=opened.page;
-    await page.goto(origin+"/#/me");await page.getByRole("link",{name:"修改登录密码",exact:true}).waitFor();
+    await page.goto(origin+"/#/me");await page.getByRole("link",{name:"修改账号与密码",exact:true}).waitFor();
+    assert.equal(await page.evaluate(()=>Auth.username),"a");
     assert.equal(await page.evaluate(()=>Store.me().id),identity);
+    await page.getByRole("link",{name:"修改账号与密码",exact:true}).click();
+    await page.getByLabel("账号名",{exact:true}).fill("蛙");
+    await savePassword(page,"",changed);await page.waitForURL(/#\/me$/);
+    loginName="蛙";
     await logout(page);
+    await passwordLogin(page,changed,"a");
+    await page.getByText("账号名或密码错误；也可使用邮箱登录，或通过邮箱验证找回",{exact:true}).waitFor();
     await passwordLogin(page,changed);await page.waitForURL(/#\/me$/);
     assert.equal(sent.length,1);
     await logout(page);mailUnavailable=false;time+=60000;
     await page.goto(origin+"/#/login");
-    await page.getByRole("link",{name:"忘记密码",exact:true}).click();
+    await page.getByRole("link",{name:"忘记账号或密码",exact:true}).click();
     await page.getByLabel("校园邮箱",{exact:true}).fill(email);
     await page.getByRole("button",{name:"获取验证码",exact:true}).click();
     await page.getByText("验证码邮件已提交发送，请查看收件箱或垃圾邮件",{exact:true}).waitFor();
     await page.getByLabel("验证码",{exact:true}).fill(sent.at(-1).code);
-    await page.getByRole("button",{name:"验证邮箱，重设密码",exact:true}).click();
+    await page.getByRole("button",{name:"验证邮箱，找回账号",exact:true}).click();
     await page.waitForURL(/#\/password$/);
     assert.equal(await page.getByLabel("当前密码",{exact:true}).count(),0);
+    assert.equal(await page.getByLabel("账号名",{exact:true}).inputValue(),"蛙");
     await savePassword(page,recovered);await page.waitForURL(/#\/me$/);
     await logout(page);
     await passwordLogin(page,changed);
-    await page.getByText("邮箱或密码错误；尚未设置密码可先用邮箱验证码登录",{exact:true}).waitFor();
+    await page.getByText("账号名或密码错误；也可使用邮箱登录，或通过邮箱验证找回",{exact:true}).waitFor();
     await passwordLogin(page,recovered);await page.waitForURL(/#\/me$/);
     assert.equal(sent.length,2);
     const storage=await page.evaluate(()=>JSON.stringify({local:localStorage,session:sessionStorage}));
     for(const value of [password,changed,recovered,"scrypt$"]) assert.ok(!storage.includes(value));
     await logout(page);await page.setViewportSize({width:1280,height:900});
     await page.goto(origin+"/#/login");await screenshot(page,"login-desktop.png");
+
+    // Existing password-only accounts can add a short name without changing their password.
+    const legacyEmail="legacy-password@pku.edu.cn";
+    await auth.requestCode(legacyEmail,"local-test");
+    createBusinessService({database}).register(legacyEmail);
+    const legacy=auth.verify(legacyEmail,sent.at(-1).code,"local-test");
+    await auth.setPassword(legacy.token,password,null,"local-test");
+    await passwordLogin(page,password,legacyEmail);await page.waitForURL(/#\/me$/);
+    await page.getByRole("link",{name:"设置账号与密码",exact:true}).click();
+    await page.getByLabel("账号名",{exact:true}).fill("蛙");
+    await savePassword(page,"",password);
+    await page.getByText("这个账号名已被使用，请换一个",{exact:true}).waitFor();
+    assert.equal(await page.getByLabel("新密码",{exact:true}).inputValue(),"");
+    await page.getByLabel("账号名",{exact:true}).fill("7");
+    await savePassword(page,"",password);await page.waitForURL(/#\/me$/);
+    await logout(page);await passwordLogin(page,password,"7");await page.waitForURL(/#\/me$/);
+    assert.equal(await page.evaluate(()=>Store.me().email),legacyEmail);
+    assert.equal(sent.length,3);
     assert.deepEqual(errors,[]);
-    console.log("PASS 密码首次设置、确认校验、密码登录不依赖邮件、修改密码、其他设备失效、浏览器和服务重启、邮箱找回、密码不进入浏览器存储、手机与电脑布局；未发送外部邮件");
+    console.log("PASS 单字符账号设置与登录、汉字改名、重名提示、旧账号保留原密码、大小写兼容、邮箱找回账号及密码、浏览器和服务重启、密码不进入浏览器存储、手机与电脑布局；未发送外部邮件");
   } finally {
     if(otherContext) await otherContext.close();
     if(context) await context.close();

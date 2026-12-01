@@ -255,32 +255,35 @@
   };
   pages.login = (mode) => {
     const byCode = !A.real || ["code", "reset"].includes(mode), reset = mode === "reset";
-    return `<section class="login-page"><a class="login-back" href="#/">← 返回首页</a><a class="login-brand" href="#/"><span>${frogMark()}</span>${C.BRAND}</a><div class="login-content"><span class="login-spark" aria-hidden="true">✦</span><span class="login-symbol">${serviceIcon("takeout")}</span><h1>${reset ? "找回登录密码" : "校园邮箱登录"}</h1>
-    ${A.real ? `<nav class="auth-tabs" aria-label="登录方式"><a href="#/login" ${!byCode ? 'aria-current="page"' : ""}>密码登录</a><a href="#/login/code" ${byCode ? 'aria-current="page"' : ""}>邮箱验证</a></nav>` : ""}
+    return `<section class="login-page"><a class="login-back" href="#/">← 返回首页</a><a class="login-brand" href="#/"><span>${frogMark()}</span>${C.BRAND}</a><div class="login-content"><span class="login-spark" aria-hidden="true">✦</span><span class="login-symbol">${serviceIcon("takeout")}</span><h1>${reset ? "找回账号与密码" : byCode ? "校园邮箱验证" : "账号密码登录"}</h1>
+    ${A.real ? `<nav class="auth-tabs" aria-label="登录方式"><a href="#/login" ${!byCode ? 'aria-current="page"' : ""}>账号密码</a><a href="#/login/code" ${byCode ? 'aria-current="page"' : ""}>邮箱验证</a></nav>` : ""}
     <form class="entry-form" data-form="${byCode ? "login" : "passwordLogin"}" ${reset ? 'data-reset="true"' : ""}>
-    <label class="entry-field"><span>校园邮箱</span><input name="email" type="email" required placeholder="你的邮箱 @pku.edu.cn" autocomplete="username" value="${reset ? esc(A.email) : ""}"></label>
+    ${byCode ? `<label class="entry-field"><span>校园邮箱</span><input name="email" type="email" required placeholder="你的邮箱 @pku.edu.cn" autocomplete="email" value="${reset ? esc(A.email) : ""}"></label>` : '<label class="entry-field"><span>账号名</span><input name="account" type="text" required maxlength="100" placeholder="输入账号名，也支持校园邮箱" autocomplete="username" autocapitalize="none" spellcheck="false"></label>'}
     ${byCode ? `
     <div class="entry-field"><label for="login-code">验证码</label><div class="entry-code"><input id="login-code" name="code" inputmode="numeric" maxlength="6" required placeholder="6 位验证码" autocomplete="one-time-code"><button type="button" data-act="send-code">获取验证码</button></div></div>
     ${reset ? "" : '<details class="entry-invite"><summary>有邀请码？</summary><label class="entry-field"><span class="sr-only">邀请码</span><input name="invite" maxlength="6" placeholder="邀请码（选填）"></label></details>'}
-    <button class="entry-primary" type="submit">${reset ? "验证邮箱，重设密码" : "登录 / 注册"}</button><p class="entry-form-note">${A.real ? (reset ? "验证邮箱后即可设置新密码。" : "首次验证后可设置密码，以后直接用邮箱和密码登录。") : "首次登录自动注册，此浏览器将保留登录状态。"}</p>` : `
+    <button class="entry-primary" type="submit">${reset ? "验证邮箱，找回账号" : "登录 / 注册"}</button><p class="entry-form-note">${A.real ? (reset ? "验证邮箱后可查看账号名，也可重新设置密码。" : "验证一次邮箱，自定账号名和密码，以后直接用账号名登录。") : "首次登录自动注册，此浏览器将保留登录状态。"}</p>` : `
     <label class="entry-field"><span>密码</span><input name="password" type="password" required maxlength="128" autocomplete="current-password" placeholder="输入你设置的密码"></label>
     <button class="entry-primary" type="submit">登录</button><p class="entry-form-note">此浏览器将保留登录状态，无需每次输入密码。</p>
-    <div class="auth-links"><a href="#/login/code">首次使用？验证邮箱设置密码</a><a href="#/login/reset">忘记密码</a></div>`}
+    <div class="auth-links"><a href="#/login/code">首次使用？验证邮箱</a><a href="#/login/reset">忘记账号或密码</a></div>`}
   </form><span class="login-frog" aria-hidden="true">${frogMark()}</span></div><p class="login-note"><a href="#/rules">使用规则</a><span>${A.real ? (trial ? "试用版 · 双方通过微信付款" : "在线试点 · 无真实付款") : "本地演示 · 请勿实际付款"}</span></p></section>`;
   };
   pages.password = () => `<section class="page narrow"><a class="back" href="#/me">← 个人中心</a>
-    <h2>${A.hasPassword ? "修改登录密码" : "设置登录密码"}</h2>
-    <p class="muted">账号就是你的校园邮箱。设置后可直接用邮箱和密码登录。</p>
+    <h2>${A.username ? "账号与密码" : "设置账号与密码"}</h2>
+    <p class="muted">邮箱已验证。自定一个账号名，以后用账号名和密码登录。</p>
     <form class="form panel" data-form="password">
-      <label>校园邮箱<input name="email" type="email" value="${esc(A.email)}" autocomplete="username" readonly></label>
+      <p class="note">验证邮箱：${esc(A.email)}（用于找回账号或密码）</p>
+      <label>账号名<input name="username" type="text" required minlength="1" maxlength="64" value="${esc(A.username)}" autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="1 个字符也可以，例如 a、蛙、7"></label>
+      <p class="note">1–32 个字符，不能含空格或 @；英文字母不分大小写，账号名不能与他人重复。</p>
       ${A.hasPassword && !A.canResetPassword ? '<label>当前密码<input name="currentPassword" type="password" required maxlength="128" autocomplete="current-password"></label>' : ""}
       ${A.hasPassword ? '<a href="#/login/reset">通过邮箱验证码重设密码</a>' : ""}
-      <label>新密码<input name="password" type="password" required minlength="15" maxlength="128" autocomplete="new-password" placeholder="15–128 位，可使用一句好记的话"></label>
-      <label>确认新密码<input name="confirmation" type="password" required minlength="15" maxlength="128" autocomplete="new-password" placeholder="再次输入新密码"></label>
+      <label>新密码<input name="password" type="password" ${A.hasPassword ? "" : "required"} minlength="15" maxlength="128" autocomplete="new-password" placeholder="${A.hasPassword ? "不修改密码可留空" : "15–128 位，可使用一句好记的话"}"></label>
+      <label>确认新密码<input name="confirmation" type="password" ${A.hasPassword ? "" : "required"} minlength="15" maxlength="128" autocomplete="new-password" placeholder="${A.hasPassword ? "修改密码时，再次输入新密码" : "再次输入新密码"}"></label>
+      ${A.hasPassword ? '<p class="note">只设置或修改账号名时，新密码留空即可沿用原密码。新密码需为 15–128 位。</p>' : ""}
       <p class="note">保存后保留本次登录，其他设备需要重新登录。</p>
-      <button class="btn" type="submit">保存密码</button>
+      <button class="btn" type="submit">保存账号与密码</button>
     </form>${!A.hasPassword ? '<a href="#/me">稍后设置，先完善资料</a>' : ""}</section>`;
-  const passwordPanel = () => A.real ? `<section class="panel"><h3>账号与密码</h3><p>${A.hasPassword ? "已设置密码，可使用校园邮箱和密码登录。" : "邮箱已验证，设置密码后登录更方便。"}</p><a class="btn ghost" href="#/password">${A.hasPassword ? "修改登录密码" : "设置登录密码"}</a></section>` : "";
+  const passwordPanel = () => A.real ? `<section class="panel"><h3>账号与密码</h3><p>${A.username ? "登录账号：<strong>" + esc(A.username) + "</strong>" : A.hasPassword ? "已有密码，可补充一个自定义账号名，原密码继续使用。" : "邮箱已验证，可设置自己的账号名和密码。"}</p><a class="btn ghost" href="#/password">${A.username ? "修改账号与密码" : "设置账号与密码"}</a></section>` : "";
   function taskRow(t) {
     return `<a class="task" href="#/task/${t.id}"><div class="task-route"><span class="type-label">${C.TASK_TYPES[t.type].short}</span></div><div class="task-main"><div class="task-meta">${C.SERVICES[t.service]} · #${t.shortId}${t.step ? " · 接力第 " + t.step + " 段" : ""}</div><div class="task-where">${where(t)}</div><div class="task-meta">限时 ${t.limitMin} 分钟 · ${esc(t.publisherName)}${C.TASK_TYPES[t.type].sameFloor ? " · 同楼同层" : ""}</div>${t.note ? `<div class="task-note">${esc(t.note)}</div>` : ""}</div><div class="task-side"><div class="reward">${amount(t, t.reward)}</div>${badge(t)}${t.mealBudget ? `<small>餐费预算 ${amount(t, t.mealBudget)}</small>` : ""}</div></a>`;
   }
@@ -915,8 +918,8 @@
     login: async (f) => {
       const d = formData(f),
         r = await A.login(d.email, d.code, d.invite);
-      if (A.real && (!r.hasPassword || f.dataset.reset)) {
-        toast("邮箱验证成功，请设置登录密码");
+      if (A.real && (!r.hasPassword || !r.username || f.dataset.reset)) {
+        toast("邮箱验证成功，可设置账号名和密码");
         return go("#/password");
       }
       toast(r.isNew ? (trial ? "注册成功，请填写宿舍和微信信息" : "注册成功，请填写宿舍资料并添加测试积分") : "欢迎回来");
@@ -924,7 +927,7 @@
       else resumeIntent();
     },
     passwordLogin: async (f) => {
-      const r = await A.passwordLogin(f.elements.email.value, f.elements.password.value);
+      const r = await A.passwordLogin(f.elements.account.value, f.elements.password.value);
       f.reset();
       toast("欢迎回来");
       if (!r.user.building) go("#/me");
@@ -933,9 +936,9 @@
     password: async (f) => {
       const d = formData(f);
       if (d.password !== d.confirmation) throw new Error("两次输入的密码不一致");
-      const r = await A.setPassword(d.password, d.currentPassword);
+      const r = await A.setPassword(d.password, d.currentPassword, d.username);
       f.reset();
-      toast("密码已保存，以后可直接用邮箱和密码登录");
+      toast("账号与密码已保存，以后可直接用账号名登录");
       if (!r.user.building) go("#/me");
       else resumeIntent();
     },

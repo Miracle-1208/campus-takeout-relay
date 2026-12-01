@@ -30,8 +30,23 @@ function normalizeEmail(value) {
     );
   return value.trim().toLowerCase();
 }
+function normalizeUsername(value) {
+  if (typeof value !== "string" || value.length > 256)
+    throw new AuthError(400, "INVALID_USERNAME", "账号名需为 1–32 个字符，不能包含空格或 @");
+  const username = value.normalize("NFKC").trim();
+  if (!username || [...username].length > 32 || /[\s@\p{C}]/u.test(username) ||
+      !/[\p{L}\p{N}\p{P}\p{S}]/u.test(username))
+    throw new AuthError(400, "INVALID_USERNAME", "账号名需为 1–32 个字符，不能包含空格或 @");
+  return { username, key: username.toLowerCase().normalize("NFKC") };
+}
 
-function createAuthService({ sendCode, now = Date.now, sessionStore, credentialStore, authTransaction = fn => fn() } = {}) {
+function createAuthService({ sendCode, now = Date.now, sessionStore, credentialStore, usernameStore, authTransaction = fn => fn() } = {}) {
+  const localNames = new Map();
+  const usernames = usernameStore || {
+    get: email => localNames.get(email),
+    resolve: key => [...localNames].find(([, value]) => value.key === key)?.[0],
+    set: (email, value) => localNames.set(email, value),
+  };
   const codes = new Map(),
     sessions = sessionStore || new Map(),
     credentials = credentialStore || new Map(),
@@ -67,7 +82,7 @@ function createAuthService({ sendCode, now = Date.now, sessionStore, credentialS
     rec.count++;
   }
   function passwordState(session) {
-    return { hasPassword: Boolean(credentials.get(session.email)),
+    return { hasPassword: Boolean(credentials.get(session.email)), username: usernames.get(session.email)?.username || "",
       canResetPassword: Number.isFinite(session.emailVerifiedAt) && session.emailVerifiedAt + 10 * MINUTE > now() };
   }
   function issueSession(email, oldToken, emailVerifiedAt) {
@@ -149,39 +164,53 @@ function createAuthService({ sendCode, now = Date.now, sessionStore, credentialS
       limits.delete("password-email:" + email);
       return issueSession(email, oldToken, now());
     },
-    async passwordLogin(rawEmail, password, ip, oldToken) {
+    async passwordLogin(rawAccount, password, ip, oldToken) {
       prune();
       limit("password-ip:" + ip, 50, 15 * MINUTE);
-      const email = normalizeEmail(rawEmail);
-      limit("password-email:" + email, 10, 15 * MINUTE);
-      const encoded = credentials.get(email);
+      const byEmail = typeof rawAccount === "string" && rawAccount.includes("@");
+      const key = byEmail ? null : normalizeUsername(rawAccount).key;
+      const email = byEmail ? normalizeEmail(rawAccount) : usernames.resolve(key);
+      // Email and all spellings of a registered username share one attempt limit.
+      const limitKey = email ? "password-email:" + email : "password-name:" + key;
+      limit(limitKey, 10, 15 * MINUTE);
+      const encoded = email ? credentials.get(email) : undefined;
       const valid = await passwordWork(() => verifyPassword(password, encoded));
       // A reset that completes while hashing must invalidate the old password immediately.
       return authTransaction(() => {
-        if (!valid || credentials.get(email) !== encoded)
-          throw new AuthError(401, "INVALID_CREDENTIALS", "邮箱或密码错误；尚未设置密码可先用邮箱验证码登录");
-        limits.delete("password-email:" + email);
+        if (!valid || credentials.get(email) !== encoded || (!byEmail && usernames.resolve(key) !== email))
+          throw new AuthError(401, "INVALID_CREDENTIALS", "账号名或密码错误；也可使用邮箱登录，或通过邮箱验证找回");
+        limits.delete(limitKey);
         return issueSession(email, oldToken);
       });
     },
-    async setPassword(token, password, currentPassword, ip) {
+    async setPassword(token, password, currentPassword, ip, rawUsername) {
       prune();
       const session = this.session(token);
       if (!session) throw new AuthError(401, "NOT_SIGNED_IN", "请先验证邮箱或登录");
       const email = session.user.email;
       limit("set-password-ip:" + ip, 30, 15 * MINUTE);
       limit("set-password-email:" + email, 10, 15 * MINUTE);
-      if (!validNewPassword(password))
+      const previous = credentials.get(email), previousName = usernames.get(email);
+      // Older clients may still submit only a password. Preserve any existing username.
+      const nextName = rawUsername === undefined ? previousName : normalizeUsername(rawUsername);
+      const changePassword = password !== "" && password !== undefined;
+      if ((!previous || changePassword || rawUsername === undefined) && !validNewPassword(password))
         throw new AuthError(400, "INVALID_PASSWORD", "密码需为 15–128 位，可使用一句好记的话，首尾空格不计入最低长度");
-      const previous = credentials.get(email);
       if (previous && !session.canResetPassword &&
           !await passwordWork(() => verifyPassword(currentPassword, previous)))
         throw new AuthError(403, "REAUTH_REQUIRED", "当前密码不正确，请重新输入，或通过邮箱验证码重设密码");
-      const encoded = await passwordWork(() => hashPassword(password));
+      const encoded = changePassword ? await passwordWork(() => hashPassword(password)) : previous;
       return authTransaction(() => {
         if (!this.session(token)) throw new AuthError(401, "NOT_SIGNED_IN", "登录已过期，请重新登录");
-        if (credentials.get(email) !== previous)
-          throw new AuthError(409, "PASSWORD_CHANGED", "密码已在其他页面修改，请重新登录");
+        const currentName = usernames.get(email);
+        if (credentials.get(email) !== previous || currentName?.key !== previousName?.key || currentName?.username !== previousName?.username)
+          throw new AuthError(409, "PASSWORD_CHANGED", "账号或密码已在其他页面修改，请重新登录");
+        if (nextName) {
+          const owner = usernames.resolve(nextName.key);
+          if (owner && owner !== email)
+            throw new AuthError(409, "USERNAME_TAKEN", "这个账号名已被使用，请换一个");
+          usernames.set(email, nextName);
+        }
         credentials.set(email, encoded);
         revokeEmail(email);
         codes.delete(email);

@@ -6,6 +6,7 @@
   let verifiedEmail = "",
     expiresAt = 0,
     hasPassword = false,
+    username = "",
     canResetPassword = false,
     ready = !real;
   async function request(path, body) {
@@ -41,13 +42,15 @@
     verifiedEmail = result.user.email;
     expiresAt = result.expiresAt;
     hasPassword = Boolean(result.hasPassword);
+    username = result.username || "";
     canResetPassword = Boolean(result.canResetPassword);
     await S.refresh();
-    return { user: S.me(), isNew: result.isNew || false, hasPassword, canResetPassword };
+    return { user: S.me(), isNew: result.isNew || false, hasPassword, canResetPassword, username };
   }
   window.Auth = {
     real,
     get hasPassword() { return hasPassword; },
+    get username() { return username; },
     get canResetPassword() { return canResetPassword; },
     get ready() {
       return ready;
@@ -65,6 +68,7 @@
         verifiedEmail = "";
         expiresAt = 0;
         hasPassword = canResetPassword = false;
+        username = "";
         S.logout();
         if (error.status !== 401) throw error;
       } finally {
@@ -80,17 +84,18 @@
       if (!real) return S.login(email, code, invite);
       return useSession(await request("verify", { email, code, invite }));
     },
-    async passwordLogin(email, password) {
-      return useSession(await request("password-login", { email, password }));
+    async passwordLogin(account, password) {
+      return useSession(await request("password-login", { account, password }));
     },
-    async setPassword(password, currentPassword) {
-      return useSession(await request("password", { password, currentPassword }));
+    async setPassword(password, currentPassword, username) {
+      return useSession(await request("password", { password, currentPassword, username }));
     },
     async logout() {
       if (real) await request("logout", {});
       verifiedEmail = "";
       expiresAt = 0;
       hasPassword = canResetPassword = false;
+      username = "";
       S.logout();
     },
   };

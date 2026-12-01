@@ -139,8 +139,8 @@ function createHttpServer({ auth, business, root, publicOrigin, trustedProxy = [
           if (url.pathname === "/api/auth/password-login" || url.pathname === "/api/auth/password") {
             const setting = url.pathname === "/api/auth/password";
             const { token: nextToken, ...result } = setting
-              ? await auth.setPassword(token, body.password, body.currentPassword, ip)
-              : await auth.passwordLogin(body.email, body.password, ip, token);
+              ? await auth.setPassword(token, body.password, body.currentPassword, ip, body.username)
+              : await auth.passwordLogin(body.account ?? body.email, body.password, ip, token);
             return json(res, 200, result, { "Set-Cookie": cookie(nextToken, secure) });
           }
         }

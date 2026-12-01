@@ -48,6 +48,9 @@ function createDatabase(filename) {
     CREATE TABLE IF NOT EXISTS sessions (token_hash TEXT PRIMARY KEY, email TEXT NOT NULL, expires_at INTEGER NOT NULL);
     CREATE INDEX IF NOT EXISTS sessions_expiry ON sessions(expires_at);
     CREATE TABLE IF NOT EXISTS auth_credentials (email TEXT PRIMARY KEY, password_hash TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS auth_usernames (
+      email TEXT PRIMARY KEY, username_key TEXT NOT NULL UNIQUE, username TEXT NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS session_verifications (token_hash TEXT PRIMARY KEY, verified_at INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS operations (
       email TEXT NOT NULL, request_id TEXT NOT NULL, fingerprint TEXT NOT NULL,
@@ -137,8 +140,20 @@ function createDatabase(filename) {
     get(email) { return sql.prepare("SELECT password_hash FROM auth_credentials WHERE email=?").get(email)?.password_hash; },
     set(email, encoded) { sql.prepare("INSERT OR REPLACE INTO auth_credentials VALUES (?, ?)").run(email, encoded); },
   };
+  const usernameStore = {
+    get(email) {
+      const row = sql.prepare("SELECT username_key, username FROM auth_usernames WHERE email=?").get(email);
+      return row ? { key: row.username_key, username: row.username } : undefined;
+    },
+    resolve(key) { return sql.prepare("SELECT email FROM auth_usernames WHERE username_key=?").get(key)?.email; },
+    set(email, value) {
+      sql.prepare(`INSERT INTO auth_usernames (email, username_key, username) VALUES (?, ?, ?)
+        ON CONFLICT(email) DO UPDATE SET username_key=excluded.username_key, username=excluded.username`)
+        .run(email, value.key, value.username);
+    },
+  };
   return {
-    filename, readState, writeState, transaction, sessionStore, credentialStore,
+    filename, readState, writeState, transaction, sessionStore, credentialStore, usernameStore,
     findOperation(email, requestId) {
       return sql.prepare("SELECT fingerprint, result FROM operations WHERE email=? AND request_id=?").get(email, requestId);
     },
