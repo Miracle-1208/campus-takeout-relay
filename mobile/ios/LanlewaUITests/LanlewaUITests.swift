@@ -65,7 +65,10 @@ import XCTest
         if login.exists {
             login.tap()
             XCTAssertTrue(app.webViews.textFields.firstMatch.waitForExistence(timeout: 15))
+            XCTAssertTrue(app.buttons["native.back"].isHittable, app.debugDescription)
             attach(app, name: "live-login")
+            app.buttons["native.back"].tap()
+            XCTAssertTrue(app.webViews.staticTexts["外卖帮取"].firstMatch.waitForExistence(timeout: 15))
         }
     }
 }
