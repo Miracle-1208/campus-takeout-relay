@@ -13,7 +13,7 @@ jobs:
     runs-on: macos-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       - name: Build iPhone package
         run: |
           set -euo pipefail
@@ -21,7 +21,7 @@ jobs:
             -destination 'generic/platform=iOS' -derivedDataPath build/device CODE_SIGNING_ALLOWED=NO build
           mkdir -p build/export/Payload
           ditto build/device/Build/Products/Release-iphoneos/Lanlewa.app build/export/Payload/Lanlewa.app
-          lipo -verify_arch arm64 build/export/Payload/Lanlewa.app/Lanlewa
+          lipo build/export/Payload/Lanlewa.app/Lanlewa -verify_arch arm64
           cd build/export
           ditto -c -k --keepParent Payload Lanlewa-unsigned.ipa
           unzip -tq Lanlewa-unsigned.ipa
