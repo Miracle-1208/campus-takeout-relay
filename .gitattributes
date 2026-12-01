@@ -13,3 +13,4 @@
 /assets/** -text
 /mobile/ios/**/*.sh text eol=lf
 /mobile/android/gradlew text eol=lf
+/mobile/harmony/**/*.sh text eol=lf

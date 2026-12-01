@@ -1,0 +1,8 @@
+{
+  "name": "lanlewa-harmony-preview",
+  "version": "0.1.0",
+  "description": "懒了蛙原生鸿蒙测试工程",
+  "modelVersion": "5.1.0",
+  "dependencies": {},
+  "devDependencies": {}
+}

@@ -1,0 +1,51 @@
+name: HarmonyOS Preview
+on:
+  push:
+    branches: ['feat/mobile-app', 'feat/harmony-*']
+    paths: ['mobile/harmony/**', '.github/workflows/harmony-preview.yml']
+  pull_request:
+    paths: ['mobile/harmony/**', '.github/workflows/harmony-preview.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+concurrency:
+  group: harmony-preview-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  harmony:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+      - name: Test shared native URL and download policy
+        run: node --test mobile/harmony/tests/policy.test.cjs
+      - name: Download and verify Huawei command line tools
+        env:
+          SDK_URL: https://repo.huaweicloud.com/harmonyos/ohpm/5.1.0/commandline-tools-linux-x64-5.1.0.840.zip
+          SDK_SHA256: 1dcefa4741dc289277560b2802040e0c45b433898d8db453d711d5376e0478f1
+        run: |
+          curl --fail --location --retry 3 --connect-timeout 30 --max-time 900 "$SDK_URL" -o "$RUNNER_TEMP/harmony-cli.zip"
+          echo "$SDK_SHA256  $RUNNER_TEMP/harmony-cli.zip" | sha256sum --check --strict
+          mkdir -p "$RUNNER_TEMP/harmony-cli"
+          unzip -q "$RUNNER_TEMP/harmony-cli.zip" -d "$RUNNER_TEMP/harmony-cli"
+          TOOL_ROOT=$(find "$RUNNER_TEMP/harmony-cli" -type d -name command-line-tools -print -quit)
+          test -n "$TOOL_ROOT"
+          echo "DEVECO_SDK_HOME=$TOOL_ROOT/sdk" >> "$GITHUB_ENV"
+          echo "JAVA_HOME=$JAVA_HOME_17_X64" >> "$GITHUB_ENV"
+          echo "$JAVA_HOME_17_X64/bin" >> "$GITHUB_PATH"
+          echo "$TOOL_ROOT/bin" >> "$GITHUB_PATH"
+          echo "$TOOL_ROOT/tool/node/bin" >> "$GITHUB_PATH"
+          find "$TOOL_ROOT" -maxdepth 3 -name '*package.json' -o -name 'sdk-pkg.json'
+      - name: Compile unsigned native HAP
+        run: bash mobile/harmony/build.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: harmony-preview-unsigned
+          path: mobile/harmony/build/artifacts/
+          retention-days: 1
+          if-no-files-found: error

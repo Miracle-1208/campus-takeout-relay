@@ -29,3 +29,11 @@ mobile/ios/.swiftpm/
 *.xcuserstate
 *.p12
 *.mobileprovision
+mobile/harmony/**/build/
+mobile/harmony/**/.hvigor/
+mobile/harmony/**/oh_modules/
+mobile/harmony/.idea/
+mobile/harmony/local.properties
+mobile/harmony/signing/
+mobile/harmony/**/*.p7b
+mobile/harmony/**/*.cer
