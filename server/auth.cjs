@@ -14,6 +14,8 @@ class AuthError extends Error {
 }
 const EMAIL = /^[A-Za-z0-9._%+-]+@(stu\.)?pku\.edu\.cn$/i;
 const MINUTE = 60_000;
+const SESSION_MAX_AGE = 30 * 24 * 60 * 60;
+const SESSION_RENEW_INTERVAL = 24 * 60 * MINUTE;
 function normalizeEmail(value) {
   if (
     typeof value !== "string" ||
@@ -122,17 +124,23 @@ function createAuthService({ sendCode, now = Date.now, sessionStore } = {}) {
       codes.delete(email);
       if (oldToken) sessions.delete(tokenKey(oldToken));
       const token = randomBytes(32).toString("base64url");
-      const session = { email, expiresAt: now() + 24 * 60 * MINUTE };
+      const session = { email, expiresAt: now() + SESSION_MAX_AGE * 1000 };
       sessions.set(tokenKey(token), session);
       return { token, user: { email }, expiresAt: session.expiresAt };
     },
-    session(token) {
+    session(token, { renew = false } = {}) {
       prune();
       if (typeof token !== "string" || token.length > 128) return null;
-      const session = sessions.get(tokenKey(token));
-      return session
-        ? { user: { email: session.email }, expiresAt: session.expiresAt }
-        : null;
+      const key = tokenKey(token), session = sessions.get(key);
+      if (!session || session.expiresAt <= now()) return null;
+      // Renew at most daily so polling does not write SQLite every few seconds.
+      const renewed = renew && session.expiresAt <= now() + SESSION_MAX_AGE * 1000 - SESSION_RENEW_INTERVAL;
+      if (renewed) {
+        session.expiresAt = now() + SESSION_MAX_AGE * 1000;
+        sessions.set(key, session);
+      }
+      return { user: { email: session.email }, expiresAt: session.expiresAt,
+        maxAge: Math.ceil((session.expiresAt - now()) / 1000), renewed };
     },
     logout(token) {
       if (typeof token === "string") sessions.delete(tokenKey(token));
@@ -140,4 +148,4 @@ function createAuthService({ sendCode, now = Date.now, sessionStore } = {}) {
   };
 }
 
-module.exports = { createAuthService, AuthError };
+module.exports = { createAuthService, AuthError, SESSION_MAX_AGE };

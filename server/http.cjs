@@ -2,7 +2,7 @@ const http = require("node:http");
 const fs = require("node:fs/promises");
 const path = require("node:path");
 const { isIP } = require("node:net");
-const { AuthError } = require("./auth.cjs");
+const { AuthError, SESSION_MAX_AGE } = require("./auth.cjs");
 
 const cookieName = "lanlewa_session";
 const assets = new Set([
@@ -21,7 +21,7 @@ function sessionToken(req) {
     .find((x) => x.startsWith(cookieName + "="));
   return entry?.slice(cookieName.length + 1);
 }
-function cookie(token, secure, maxAge = 86400) {
+function cookie(token, secure, maxAge = SESSION_MAX_AGE) {
   return `${cookieName}=${token}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${maxAge}${secure ? "; Secure" : ""}`;
 }
 function json(res, status, data, headers = {}) {
@@ -73,7 +73,13 @@ function createHttpServer({ auth, business, root, publicOrigin, trustedProxy = [
       const url = new URL(req.url, origin),
         secure = origin.startsWith("https:");
       if (url.pathname.startsWith("/api/")) {
-        const token = sessionToken(req), session = auth.session(token);
+        if (req.method === "POST" && req.headers.origin !== origin)
+          throw new AuthError(403, "INVALID_ORIGIN", "请求来源不匹配");
+        const token = sessionToken(req);
+        const renew = (req.method === "GET" && ["/api/state", "/api/export", "/api/auth/session"].includes(url.pathname)) ||
+          (req.method === "POST" && url.pathname === "/api/actions");
+        const session = auth.session(token, { renew });
+        if (session?.renewed) res.setHeader("Set-Cookie", cookie(token, secure, session.maxAge));
         if (req.method === "GET" && url.pathname === "/api/state") {
           if (!business) throw new AuthError(503, "STORAGE_UNAVAILABLE", "数据服务尚未启动");
           if (token && !session) return json(res, 401,
@@ -87,8 +93,6 @@ function createHttpServer({ auth, business, root, publicOrigin, trustedProxy = [
           return json(res, 200, { data: business.exportMine(session.user.email) });
         }
         if (req.method === "POST") {
-          if (req.headers.origin !== origin)
-            throw new AuthError(403, "INVALID_ORIGIN", "请求来源不匹配");
           const body = await readJson(req, url.pathname === "/api/actions" ? 2 * 1024 * 1024 : 4096);
           const peer = req.socket.remoteAddress || "unknown";
           const forwarded = String(req.headers["x-forwarded-for"] || "").split(",").map((part) => part.trim());

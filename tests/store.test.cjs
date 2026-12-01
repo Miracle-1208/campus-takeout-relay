@@ -609,6 +609,23 @@ test("多标签共享数据且身份独立，发送验证码不覆盖其他标�
   a.sendMessage(t.id, "标签 A");
   assert.equal(b.messages(t.id).at(-1).text, "标签 A");
 });
+
+test("本地演示重新打开标签页可恢复身份，退出与长期未使用不会自动登录", () => {
+  const shared = new Map(), first = environment(shared), id = register(first.S, "remembered");
+  const reopened = environment(shared);
+  assert.equal(reopened.S.me().id, id);
+  reopened.advance(29 * 86400000);
+  assert.equal(reopened.S.me().id, id);
+  const again = environment(shared);
+  again.advance(31 * 86400000);
+  assert.equal(again.S.me().id, id, "继续使用后自动续期");
+  again.S.logout();
+  assert.equal(environment(shared).S.me(), null);
+  register(first.S, "idleuser");
+  const expired = environment(shared);
+  expired.advance(30 * 86400000);
+  assert.equal(expired.S.me(), null);
+});
 test("保存失败不提交余额或任务；旧版存储保留", () => {
   const e = setup(),
     { S, shared } = e;
