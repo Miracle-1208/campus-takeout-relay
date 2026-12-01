@@ -57,6 +57,13 @@ UI 测试使用编译在 Debug 内的本地网页验证导航、弹窗、图片/
 
 ## 验证记录
 
-云端编译与模拟器检查结果将在本次运行完成后补充。真实 iPhone 的相机成像、系统相册写入、文件导出、账号登录保留和微信相册选图仍需真机验收。
+2026-12-01 已在云端 Mac 完成验证，构建代码版本为 `0f46e9a`，详见 [成功运行记录](https://github.com/Miracle-1208/campus-takeout-relay/actions/runs/46605012898)。环境为 Xcode 16.4（16F6）、iPhone 16 Pro 模拟器 / iOS 18.5。
+
+- Release 未签名设备归档、Debug 模拟器 App 均已构建成功。
+- 4 项 Swift 测试通过，覆盖官网域名、相机来源、外部链接及图片/JSON 下载边界。
+- 4 项 UI 用例通过：图片与 JSON 保存选项、官网首页与登录页及原生返回、页面与弹窗返回、离线界面重试。检查保留了 6 张截图。
+- 测试页面使用本地模拟 HTTPS 响应；官网检查只做页面访问，没有登录真实账号、发送验证码或操作线上订单。
+
+真实 iPhone 的相机成像、系统相册写入、文件导出、账号登录保留和微信相册选图仍需真机验收；本次没有进行 iPad UI 验证。当前产物没有 Apple 签名，不能直接安装到 iPhone，也没有发布到 TestFlight 或 App Store。
 
 参考：[Apple 设备运行指南](https://developer.apple.com/documentation/xcode/running-your-app-on-simulated-or-physical-devices)、[Apple 分发准备](https://developer.apple.com/documentation/xcode/preparing-your-app-for-distribution)、[WKDownload](https://developer.apple.com/documentation/webkit/wkdownload)。

@@ -9,7 +9,7 @@
 | 平台 | 共用部分 | 单独处理的部分 | 本次状态 |
 | --- | --- | --- | --- |
 | Android | 网站页面、业务规则、后台和数据库 | WebView、系统返回、相机、选图、保存图片、签名 | 已实现测试工程和 APK 构建 |
-| iOS | 同一套网页和后台 | WKWebView、相机与文件交互、苹果签名；需 Mac/Xcode 构建 | 已新增 [iOS 工程](ios/README.md)，正在进行云端编译验证；尚无签名 IPA |
+| iOS | 同一套网页和后台 | WKWebView、相机与文件交互、苹果签名；需 Mac/Xcode 构建 | [iOS 工程](ios/README.md) 已通过云端编译和 iPhone 模拟器检查；已生成未签名归档，尚无可安装 IPA |
 | 原生 HarmonyOS | 同一套网页和后台 | ArkWeb、权限、文件交互、鸿蒙签名；需 DevEco Studio 构建 | 尚未制作鸿蒙工程或 HAP |
 
 因此无需把业务重写三遍，但安装包和系统适配需要分别处理。不能将 Android APK 当作原生鸿蒙安装包。
