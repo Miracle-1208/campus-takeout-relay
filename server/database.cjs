@@ -109,6 +109,9 @@ function createDatabase(filename) {
       throw error;
     }
   }
+  // Upgrade old case-insensitive keys using the user's saved spelling. No names or
+  // password records are changed; repeating this migration leaves exact keys alone.
+  transaction(() => sql.prepare("UPDATE auth_usernames SET username_key=username WHERE username_key<>username").run(), true);
   const sessionStore = {
     get size() { return sql.prepare("SELECT count(*) AS n FROM sessions").get().n; },
     get(key) {

@@ -1,7 +1,7 @@
 const { randomBytes, scrypt, timingSafeEqual } = require("node:crypto");
 const { promisify } = require("node:util");
 const deriveKey = promisify(scrypt);
-const PASSWORD_MIN_LENGTH = 15, PASSWORD_MAX_LENGTH = 128;
+const PASSWORD_MIN_LENGTH = 1, PASSWORD_MAX_LENGTH = 128;
 // OWASP's 32 MiB scrypt configuration. Limit concurrent work to bound memory use.
 const options = { N: 32768, r: 8, p: 3, maxmem: 64 * 1024 * 1024 };
 const prefix = "scrypt$32768$8$3$";

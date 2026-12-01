@@ -188,6 +188,7 @@ input::file-selector-button { font: inherit; color: var(--ink); border: 1px soli
 .auth-tabs a { color: var(--muted); text-decoration: none; padding-bottom: 6px; }
 .auth-tabs a[aria-current] { color: var(--ink); border-bottom: 3px solid var(--accent); font-weight: 700; }
 .auth-links { display: flex; flex-wrap: wrap; gap: 14px; justify-content: space-between; font-size: 14px; }
+.auth-links a, .account-skip { text-decoration: none; }
 .login-frog { position: absolute; bottom: -18px; right: -19px; width: 62px; transform: rotate(20deg); }
 .login-frog svg { width: 100%; }
 .login-note { flex-wrap: wrap; gap: 20px; margin-top: 34px; color: var(--muted); font-size: 13px; }

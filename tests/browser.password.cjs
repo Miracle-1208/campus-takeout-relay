@@ -8,7 +8,7 @@ const { createDatabase } = require("../server/database.cjs");
 const { createBusinessService } = require("../server/business.cjs");
 const { createAuthService } = require("../server/auth.cjs");
 const { createHttpServer } = require("../server/http.cjs");
-const email = "password-browser@pku.edu.cn", password = "My first campus password!";
+const email = "password-browser@pku.edu.cn", password = "密";
 const changed = "My second campus password!", recovered = "My recovered campus password!";
 
 (async () => {
@@ -88,7 +88,9 @@ const changed = "My second campus password!", recovered = "My recovered campus p
     mailUnavailable=true;
     await passwordLogin(page,"wrong password value");
     await page.getByText("账号名或密码错误；也可使用邮箱登录，或通过邮箱验证找回",{exact:true}).waitFor();
-    await passwordLogin(page,password,"Ａ");await page.waitForURL(/#\/me$/);
+    await passwordLogin(page,password,"A");
+    await page.getByText("账号名或密码错误；也可使用邮箱登录，或通过邮箱验证找回",{exact:true}).waitFor();
+    await passwordLogin(page,password,"ａ");await page.waitForURL(/#\/me$/);
     assert.equal(await page.evaluate(()=>Store.me().id),identity);
     assert.equal(sent.length,1);
     opened=await open("other");otherContext=opened.c;const other=opened.page;
@@ -153,7 +155,7 @@ const changed = "My second campus password!", recovered = "My recovered campus p
     assert.equal(await page.evaluate(()=>Store.me().email),legacyEmail);
     assert.equal(sent.length,3);
     assert.deepEqual(errors,[]);
-    console.log("PASS 单字符账号设置与登录、汉字改名、重名提示、旧账号保留原密码、大小写兼容、邮箱找回账号及密码、浏览器和服务重启、密码不进入浏览器存储、手机与电脑布局；未发送外部邮件");
+    console.log("PASS 单字符账号及密码设置与登录、账号区分大小写、汉字改名、重名提示、旧账号保留原密码、邮箱找回账号及密码、浏览器和服务重启、手机与电脑布局；未发送外部邮件");
   } finally {
     if(otherContext) await otherContext.close();
     if(context) await context.close();

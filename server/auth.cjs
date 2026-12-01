@@ -37,7 +37,7 @@ function normalizeUsername(value) {
   if (!username || [...username].length > 32 || /[\s@\p{C}]/u.test(username) ||
       !/[\p{L}\p{N}\p{P}\p{S}]/u.test(username))
     throw new AuthError(400, "INVALID_USERNAME", "账号名需为 1–32 个字符，不能包含空格或 @");
-  return { username, key: username.toLowerCase().normalize("NFKC") };
+  return { username, key: username };
 }
 
 function createAuthService({ sendCode, now = Date.now, sessionStore, credentialStore, usernameStore, authTransaction = fn => fn() } = {}) {
@@ -195,7 +195,7 @@ function createAuthService({ sendCode, now = Date.now, sessionStore, credentialS
       const nextName = rawUsername === undefined ? previousName : normalizeUsername(rawUsername);
       const changePassword = password !== "" && password !== undefined;
       if ((!previous || changePassword || rawUsername === undefined) && !validNewPassword(password))
-        throw new AuthError(400, "INVALID_PASSWORD", "密码需为 15–128 位，可使用一句好记的话，首尾空格不计入最低长度");
+        throw new AuthError(400, "INVALID_PASSWORD", "密码需为 1–128 位，不能全部为空格");
       if (previous && !session.canResetPassword &&
           !await passwordWork(() => verifyPassword(currentPassword, previous)))
         throw new AuthError(403, "REAUTH_REQUIRED", "当前密码不正确，请重新输入，或通过邮箱验证码重设密码");
