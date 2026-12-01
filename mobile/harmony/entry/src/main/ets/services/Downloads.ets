@@ -4,7 +4,7 @@ import { fileIo as fs, fileUri, picker } from '@kit.CoreFileKit';
 import { image } from '@kit.ImageKit';
 import { photoAccessHelper } from '@kit.MediaLibraryKit';
 import {
-  downloadExtension, downloadLimit, isAllowedDownloadUrl, isAllowedSize, validImageDimensions
+  downloadExtension, downloadLimit, isAllowedDownloadUrl, isAllowedSize, validImageDimensions, hasImageSignature
 } from '../security/AppPolicy';
 
 export class SavedDownload {
@@ -89,6 +89,17 @@ export class Downloads {
       if (extension === 'json') {
         JSON.parse(fs.readTextSync(path));
       } else {
+        const header: Uint8Array = new Uint8Array(12);
+        const input: fs.File = fs.openSync(path, fs.OpenMode.READ_ONLY);
+        let read: number = 0;
+        try {
+          read = fs.readSync(input.fd, header.buffer);
+        } finally {
+          fs.closeSync(input);
+        }
+        if (!hasImageSignature(header.slice(0, read), extension)) {
+          throw new Error('Image content does not match MIME type');
+        }
         const source: image.ImageSource = image.createImageSource(path);
         try {
           const info: image.ImageInfo = await source.getImageInfo();
@@ -130,7 +141,7 @@ export class Downloads {
       destinations = await documentPicker.save(options);
     }
     if (destinations.length === 0) { return false; }
-    const target: fs.File = fs.openSync(destinations[0], fs.OpenMode.WRITE_ONLY);
+    const target: fs.File = fs.openSync(destinations[0], fs.OpenMode.WRITE_ONLY | fs.OpenMode.TRUNC);
     try {
       fs.copyFileSync(file.path, target.fd);
     } finally {

@@ -58,3 +58,18 @@ export function validImageDimensions(width: number, height: number): boolean {
   return Number.isInteger(width) && Number.isInteger(height) && width > 0 && height > 0 &&
     width <= 8192 && height <= 8192 && width * height <= MAX_IMAGE_PIXELS;
 }
+
+export function hasImageSignature(header: Uint8Array, extension: string): boolean {
+  if (extension === 'png') {
+    return header.length >= 8 && header[0] === 137 && header[1] === 80 && header[2] === 78 &&
+      header[3] === 71 && header[4] === 13 && header[5] === 10 && header[6] === 26 && header[7] === 10;
+  }
+  if (extension === 'jpg') {
+    return header.length >= 3 && header[0] === 255 && header[1] === 216 && header[2] === 255;
+  }
+  if (extension === 'webp') {
+    return header.length >= 12 && header[0] === 82 && header[1] === 73 && header[2] === 70 &&
+      header[3] === 70 && header[8] === 87 && header[9] === 69 && header[10] === 66 && header[11] === 80;
+  }
+  return false;
+}

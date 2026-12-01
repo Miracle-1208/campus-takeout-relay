@@ -1,7 +1,6 @@
 import { abilityAccessCtrl, common } from '@kit.AbilityKit';
 import { webview } from '@kit.ArkWeb';
-import { promptAction } from '@kit.ArkUI';
-import { HOME_URL, isTrustedUrl, isExternalLink, isImageDataUrl } from '../security/AppPolicy';
+import { HOME_URL, isTrustedUrl, isExternalLink, isImageDataUrl, isAllowedDownloadUrl } from '../security/AppPolicy';
 import { Downloads, SavedDownload } from '../services/Downloads';
 
 @Entry
@@ -19,7 +18,7 @@ struct Index {
   @State private saving: boolean = false;
 
   private context(): common.UIAbilityContext {
-    return getContext(this) as common.UIAbilityContext;
+    return this.getUIContext().getHostContext() as common.UIAbilityContext;
   }
 
   aboutToAppear(): void {
@@ -39,7 +38,7 @@ struct Index {
   }
 
   private toast(message: string): void {
-    promptAction.showToast({ message: message, duration: 2500 });
+    this.getUIContext().getPromptAction().showToast({ message: message, duration: 2500 });
   }
 
   private trustedPage(): boolean {
@@ -54,7 +53,8 @@ struct Index {
   private intercept(request: WebResourceRequest): boolean {
     const url: string = request.getRequestUrl();
     if (isTrustedUrl(url)) { return false; }
-    if (request.isMainFrame() && this.trustedPage() && isImageDataUrl(url)) {
+    if (request.isMainFrame() && this.trustedPage() &&
+      (isImageDataUrl(url) || (url.startsWith('blob:') && isAllowedDownloadUrl(url)))) {
       try { this.controller.startDownload(url); } catch (_) { this.toast('图片暂时无法保存，请重试。'); }
       return true;
     }
@@ -173,7 +173,7 @@ struct Index {
             if (event && !this.trustedPage()) { event.result.handleFileList([]); return true; }
             return false;
           })
-          .onSslErrorEventReceive((event) => { event?.handler.cancel(); this.failed = true; })
+          .onSslErrorEventReceive((event) => { event?.handler.handleCancel(); this.failed = true; })
           .onPageBegin(() => { this.progress = 5; this.failed = false; })
           .onPageEnd(() => {
             this.progress = 100;
@@ -190,14 +190,14 @@ struct Index {
           })
           .onAlert((event) => {
             if (!event) { return false; }
-            AlertDialog.show({ title: '懒了蛙', message: event.message.substring(0, 4096),
+            this.getUIContext().showAlertDialog({ title: '懒了蛙', message: event.message.substring(0, 4096),
               confirm: { value: '知道了', action: () => event.result.handleConfirm() },
               cancel: () => event.result.handleCancel(), autoCancel: false });
             return true;
           })
           .onConfirm((event) => {
             if (!event) { return false; }
-            AlertDialog.show({ title: '请确认', message: event.message.substring(0, 4096),
+            this.getUIContext().showAlertDialog({ title: '请确认', message: event.message.substring(0, 4096),
               primaryButton: { value: '取消', action: () => event.result.handleCancel() },
               secondaryButton: { value: '确认', action: () => event.result.handleConfirm() },
               cancel: () => event.result.handleCancel(), autoCancel: false });

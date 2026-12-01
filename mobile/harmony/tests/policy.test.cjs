@@ -76,3 +76,16 @@ test('image dimensions are bounded before saving', () => {
     assert.equal(policy.validImageDimensions(...pair), false);
   }
 });
+
+test('image content must match its declared type', () => {
+  const png = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
+  const jpg = new Uint8Array([255, 216, 255]);
+  const webp = new Uint8Array([82, 73, 70, 70, 0, 0, 0, 0, 87, 69, 66, 80]);
+  assert.equal(policy.hasImageSignature(png, 'png'), true);
+  assert.equal(policy.hasImageSignature(jpg, 'jpg'), true);
+  assert.equal(policy.hasImageSignature(webp, 'webp'), true);
+  assert.equal(policy.hasImageSignature(png, 'jpg'), false);
+  assert.equal(policy.hasImageSignature(new Uint8Array([137, 80]), 'png'), false);
+  assert.equal(policy.hasImageSignature(new Uint8Array(Buffer.from('<svg>image</svg>')), 'png'), false);
+  assert.equal(policy.hasImageSignature(new Uint8Array(Buffer.from('GIF89a')), 'png'), false);
+});
