@@ -1,0 +1,27 @@
+plugins { id 'com.android.application' }
+android {
+    namespace 'cn.lazyfrog.app'
+    compileSdk 35
+    defaultConfig {
+        applicationId 'cn.lazyfrog.app.preview'
+        minSdk 26
+        targetSdk 35
+        versionCode 1
+        versionName '0.1.0-preview'
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_1_8
+        targetCompatibility JavaVersion.VERSION_1_8
+    }
+    signingConfigs {
+        preview {
+            storeFile file(System.getProperty('user.home') + '/.android/lanlewa-preview.keystore')
+            storePassword 'android'
+            keyAlias 'lanlewa-preview'
+            keyPassword 'android'
+        }
+    }
+    buildTypes {
+        debug { signingConfig signingConfigs.preview }
+    }
+}

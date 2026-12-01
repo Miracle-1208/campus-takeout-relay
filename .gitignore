@@ -15,3 +15,17 @@ node_modules/
 *.sqlite-journal
 data/
 backups/
+mobile/android/.gradle/
+mobile/android/.idea/
+mobile/android/build/
+mobile/android/app/build/
+mobile/android/local.properties
+*.keystore
+*.jks
+mobile/ios/build/
+mobile/ios/.build/
+mobile/ios/.swiftpm/
+**/xcuserdata/
+*.xcuserstate
+*.p12
+*.mobileprovision

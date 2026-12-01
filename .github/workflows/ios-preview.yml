@@ -1,0 +1,65 @@
+name: iOS Preview
+on:
+  push:
+    branches: ['feat/mobile-app', 'feat/ios-*']
+    paths: ['mobile/ios/**', 'scripts/create-ios-project.cjs', '.github/workflows/ios-preview.yml']
+  pull_request:
+    paths: ['mobile/ios/**', 'scripts/create-ios-project.cjs', '.github/workflows/ios-preview.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+concurrency:
+  group: ios-preview-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ios:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Check Xcode and plist files
+        run: |
+          xcodebuild -version
+          plutil -lint mobile/ios/Lanlewa/Info.plist mobile/ios/Lanlewa/PrivacyInfo.xcprivacy mobile/ios/Lanlewa.xcodeproj/project.pbxproj
+      - name: Test URL and download policy
+        run: swift test --package-path mobile/ios
+      - name: Build unsigned device archive
+        run: bash mobile/ios/build.sh archive
+      - name: Select an iPhone simulator
+        run: |
+          python3 - <<'PY'
+          import json, os, subprocess
+          devices = json.loads(subprocess.check_output(['xcrun','simctl','list','devices','available','--json']))['devices']
+          phones = [d for runtime, group in devices.items() if 'iOS' in runtime for d in group if d['name'].startswith('iPhone')]
+          if not phones:
+              raise SystemExit('No available iPhone simulator')
+          phone = phones[0]
+          with open(os.environ['GITHUB_ENV'],'a') as output:
+              output.write('IOS_SIMULATOR_ID=' + phone['udid'] + '\n')
+          print('Testing with', phone['name'], phone['udid'])
+          PY
+      - name: Run simulator UI checks
+        run: bash mobile/ios/build.sh test
+      - name: Package unsigned builds and screenshots
+        if: always()
+        run: |
+          mkdir -p mobile/ios/build/artifacts
+          if [ -d mobile/ios/build/Lanlewa-unsigned.xcarchive ]; then
+            ditto -c -k --keepParent mobile/ios/build/Lanlewa-unsigned.xcarchive mobile/ios/build/artifacts/Lanlewa-ios-UNSIGNED.xcarchive.zip
+          fi
+          if [ -d mobile/ios/build/DerivedData/Build/Products/Debug-iphonesimulator/Lanlewa.app ]; then
+            ditto -c -k --keepParent mobile/ios/build/DerivedData/Build/Products/Debug-iphonesimulator/Lanlewa.app mobile/ios/build/artifacts/Lanlewa-SIMULATOR.app.zip
+          fi
+          if [ -d mobile/ios/build/UITests.xcresult ]; then
+            xcrun xcresulttool export attachments --path mobile/ios/build/UITests.xcresult --output-path mobile/ios/build/artifacts/screenshots
+          fi
+          printf '%s\n' 'These artifacts are NOT installable on an iPhone. The device archive still needs Apple signing; the simulator app runs only in an iOS simulator.' > mobile/ios/build/artifacts/READ-ME-FIRST.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: ios-preview-unsigned
+          path: mobile/ios/build/artifacts/
+          retention-days: 1
+          if-no-files-found: error
