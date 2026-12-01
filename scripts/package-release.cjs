@@ -9,7 +9,7 @@ const files = [
   "index.html", "css/style.css", "package.json", "package-lock.json", "LICENSE", "README.md", ".env.example", "docs/试用版说明.md",
   "css/sketch.css", "assets/fonts/lanlewa-hand.woff2", "assets/fonts/OFL.txt", "assets/fonts/README.txt",
   ...["config", "store", "remote-store", "media", "auth", "app"].map(name => `js/${name}.js`),
-  ...["auth", "business", "config", "database", "http", "index", "mail", "mail-error", "outlook", "qq"].map(name => `server/${name}.cjs`),
+  ...["auth", "password", "business", "config", "database", "http", "index", "mail", "mail-error", "outlook", "qq"].map(name => `server/${name}.cjs`),
   "server/service.mjs",
   "js/runtime-config.js", "scripts/preview.cjs",
   ...["database", "mail", "outlook"].map(name => `scripts/${name}.cjs`),

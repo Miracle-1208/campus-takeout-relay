@@ -25,14 +25,21 @@ const output = path.join(root, ".test-output", "trial");
     port = server.address().port;
     origin = server.publicOrigin = "http://127.0.0.1:" + port;
   }
-  async function stop() { await new Promise(resolve => server.close(resolve)); database.close(); server = null; database = null; }
+  async function stop() {
+    const closed = new Promise(resolve => server.close(resolve));
+    // Simulate a full restart even while browser keep-alive/polling sockets are open.
+    server.closeAllConnections();
+    await closed; database.close(); server = null; database = null;
+  }
   async function login(page, email, nickname, wx = "") {
-    await page.goto(origin + "/#/login");
+    await page.goto(origin + "/#/login/code");
     await page.getByLabel("校园邮箱", { exact: true }).fill(email);
     await page.getByRole("button", { name: "获取验证码", exact: true }).click();
     await page.getByText("验证码邮件已提交发送，请查看收件箱或垃圾邮件", { exact: true }).waitFor();
     await page.getByLabel("验证码", { exact: true }).fill(codes.get(email));
     await page.getByRole("button", { name: "登录 / 注册", exact: true }).click();
+    await page.waitForURL(/#\/password$/);
+    await page.getByRole("link", { name: "稍后设置，先完善资料", exact: true }).click();
     await page.waitForURL(/#\/me$/);
     const f = page.locator('form[data-form="profile"]');
     await f.locator('[name="nickname"]').fill(nickname);

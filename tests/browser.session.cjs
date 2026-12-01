@@ -43,12 +43,14 @@ const DAY = 86400000, email = "remember-browser@pku.edu.cn";
   try {
     await start();
     let page = await open();
-    await page.goto(origin + "/#/login");
+    await page.goto(origin + "/#/login/code");
     await page.getByLabel("校园邮箱", { exact: true }).fill(email);
     await page.getByRole("button", { name: "获取验证码", exact: true }).click();
     await page.getByText("验证码邮件已提交发送，请查看收件箱或垃圾邮件", { exact: true }).waitFor();
     await page.getByLabel("验证码", { exact: true }).fill(sent[0].code);
     await page.getByRole("button", { name: "登录 / 注册", exact: true }).click();
+    await page.waitForURL(/#\/password$/);
+    await page.getByRole("link", { name: "稍后设置，先完善资料", exact: true }).click();
     await page.waitForURL(/#\/me$/);
     let cookie = (await context.cookies()).find(c => c.name === "lanlewa_session");
     assert.ok(cookie.httpOnly && cookie.expires * 1000 > Date.now() + 29 * DAY);
@@ -77,10 +79,10 @@ const DAY = 86400000, email = "remember-browser@pku.edu.cn";
     assert.equal((await context.cookies()).some(c => c.name === "lanlewa_session"), false);
     await closeBrowser();
     page = await open(); await page.goto(origin + "/#/me");
-    await page.locator('form[data-form="login"]').waitFor();
+    await page.locator('form[data-form="passwordLogin"]').waitFor();
     await closeBrowser();
     page = await open("fresh"); await page.goto(origin + "/#/me");
-    await page.locator('form[data-form="login"]').waitFor();
+    await page.locator('form[data-form="passwordLogin"]').waitFor();
     await closeBrowser();
 
     // Browser-only preview also remembers its identity after all tabs/processes close.

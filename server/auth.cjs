@@ -5,6 +5,7 @@ const {
   createHash,
   timingSafeEqual,
 } = require("node:crypto");
+const { hashPassword, verifyPassword, validNewPassword } = require("./password.cjs");
 
 class AuthError extends Error {
   constructor(status, code, message, retryAfter) {
@@ -30,9 +31,10 @@ function normalizeEmail(value) {
   return value.trim().toLowerCase();
 }
 
-function createAuthService({ sendCode, now = Date.now, sessionStore } = {}) {
+function createAuthService({ sendCode, now = Date.now, sessionStore, credentialStore, authTransaction = fn => fn() } = {}) {
   const codes = new Map(),
     sessions = sessionStore || new Map(),
+    credentials = credentialStore || new Map(),
     limits = new Map(),
     sending = new Set();
   const secret = randomBytes(32);
@@ -63,6 +65,30 @@ function createAuthService({ sendCode, now = Date.now, sessionStore } = {}) {
         Math.ceil((rec.expiresAt - now()) / 1000),
       );
     rec.count++;
+  }
+  function passwordState(session) {
+    return { hasPassword: Boolean(credentials.get(session.email)),
+      canResetPassword: Number.isFinite(session.emailVerifiedAt) && session.emailVerifiedAt + 10 * MINUTE > now() };
+  }
+  function issueSession(email, oldToken, emailVerifiedAt) {
+    if (sessions.size >= 10000)
+      throw new AuthError(503, "BUSY", "请求较多，请稍后再试");
+    if (oldToken) sessions.delete(tokenKey(oldToken));
+    const token = randomBytes(32).toString("base64url");
+    const session = { email, expiresAt: now() + SESSION_MAX_AGE * 1000, emailVerifiedAt };
+    sessions.set(tokenKey(token), session);
+    return { token, user: { email }, expiresAt: session.expiresAt, ...passwordState(session) };
+  }
+  function revokeEmail(email) {
+    if (sessions.revokeEmail) sessions.revokeEmail(email);
+    else for (const [key, value] of sessions) if (value.email === email) sessions.delete(key);
+  }
+  async function passwordWork(work) {
+    try { return await work(); }
+    catch (error) {
+      if (error.code === "PASSWORD_BUSY") throw new AuthError(503, "BUSY", error.message, 2);
+      throw error;
+    }
   }
   return {
     async requestCode(rawEmail, ip) {
@@ -119,14 +145,49 @@ function createAuthService({ sendCode, now = Date.now, sessionStore } = {}) {
         if (rec.attempts >= 5) codes.delete(email);
         throw invalid();
       }
-      if (sessions.size >= 10000)
-        throw new AuthError(503, "BUSY", "请求较多，请稍后再试");
       codes.delete(email);
-      if (oldToken) sessions.delete(tokenKey(oldToken));
-      const token = randomBytes(32).toString("base64url");
-      const session = { email, expiresAt: now() + SESSION_MAX_AGE * 1000 };
-      sessions.set(tokenKey(token), session);
-      return { token, user: { email }, expiresAt: session.expiresAt };
+      limits.delete("password-email:" + email);
+      return issueSession(email, oldToken, now());
+    },
+    async passwordLogin(rawEmail, password, ip, oldToken) {
+      prune();
+      limit("password-ip:" + ip, 50, 15 * MINUTE);
+      const email = normalizeEmail(rawEmail);
+      limit("password-email:" + email, 10, 15 * MINUTE);
+      const encoded = credentials.get(email);
+      const valid = await passwordWork(() => verifyPassword(password, encoded));
+      // A reset that completes while hashing must invalidate the old password immediately.
+      return authTransaction(() => {
+        if (!valid || credentials.get(email) !== encoded)
+          throw new AuthError(401, "INVALID_CREDENTIALS", "邮箱或密码错误；尚未设置密码可先用邮箱验证码登录");
+        limits.delete("password-email:" + email);
+        return issueSession(email, oldToken);
+      });
+    },
+    async setPassword(token, password, currentPassword, ip) {
+      prune();
+      const session = this.session(token);
+      if (!session) throw new AuthError(401, "NOT_SIGNED_IN", "请先验证邮箱或登录");
+      const email = session.user.email;
+      limit("set-password-ip:" + ip, 30, 15 * MINUTE);
+      limit("set-password-email:" + email, 10, 15 * MINUTE);
+      if (!validNewPassword(password))
+        throw new AuthError(400, "INVALID_PASSWORD", "密码需为 15–128 位，可使用一句好记的话，首尾空格不计入最低长度");
+      const previous = credentials.get(email);
+      if (previous && !session.canResetPassword &&
+          !await passwordWork(() => verifyPassword(currentPassword, previous)))
+        throw new AuthError(403, "REAUTH_REQUIRED", "当前密码不正确，请重新输入，或通过邮箱验证码重设密码");
+      const encoded = await passwordWork(() => hashPassword(password));
+      return authTransaction(() => {
+        if (!this.session(token)) throw new AuthError(401, "NOT_SIGNED_IN", "登录已过期，请重新登录");
+        if (credentials.get(email) !== previous)
+          throw new AuthError(409, "PASSWORD_CHANGED", "密码已在其他页面修改，请重新登录");
+        credentials.set(email, encoded);
+        revokeEmail(email);
+        codes.delete(email);
+        limits.delete("password-email:" + email);
+        return issueSession(email);
+      });
     },
     session(token, { renew = false } = {}) {
       prune();
@@ -140,7 +201,7 @@ function createAuthService({ sendCode, now = Date.now, sessionStore } = {}) {
         sessions.set(key, session);
       }
       return { user: { email: session.email }, expiresAt: session.expiresAt,
-        maxAge: Math.ceil((session.expiresAt - now()) / 1000), renewed };
+        maxAge: Math.ceil((session.expiresAt - now()) / 1000), renewed, ...passwordState(session) };
     },
     logout(token) {
       if (typeof token === "string") sessions.delete(tokenKey(token));

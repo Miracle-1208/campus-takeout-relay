@@ -47,6 +47,8 @@ function createDatabase(filename) {
     );
     CREATE TABLE IF NOT EXISTS sessions (token_hash TEXT PRIMARY KEY, email TEXT NOT NULL, expires_at INTEGER NOT NULL);
     CREATE INDEX IF NOT EXISTS sessions_expiry ON sessions(expires_at);
+    CREATE TABLE IF NOT EXISTS auth_credentials (email TEXT PRIMARY KEY, password_hash TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS session_verifications (token_hash TEXT PRIMARY KEY, verified_at INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS operations (
       email TEXT NOT NULL, request_id TEXT NOT NULL, fingerprint TEXT NOT NULL,
       action TEXT NOT NULL, result TEXT NOT NULL, created_at INTEGER NOT NULL,
@@ -107,17 +109,36 @@ function createDatabase(filename) {
   const sessionStore = {
     get size() { return sql.prepare("SELECT count(*) AS n FROM sessions").get().n; },
     get(key) {
-      const row = sql.prepare("SELECT email, expires_at FROM sessions WHERE token_hash=?").get(key);
-      return row ? { email: row.email, expiresAt: row.expires_at } : undefined;
+      const row = sql.prepare(`SELECT email, expires_at, verified_at FROM sessions
+        LEFT JOIN session_verifications USING(token_hash) WHERE token_hash=?`).get(key);
+      return row ? { email: row.email, expiresAt: row.expires_at, emailVerifiedAt: row.verified_at ?? undefined } : undefined;
     },
     set(key, value) {
       sql.prepare("INSERT OR REPLACE INTO sessions VALUES (?, ?, ?)").run(key, value.email, value.expiresAt);
+      if (Number.isFinite(value.emailVerifiedAt))
+        sql.prepare("INSERT OR REPLACE INTO session_verifications VALUES (?, ?)").run(key, value.emailVerifiedAt);
+      else sql.prepare("DELETE FROM session_verifications WHERE token_hash=?").run(key);
     },
-    delete(key) { sql.prepare("DELETE FROM sessions WHERE token_hash=?").run(key); },
-    prune(time) { sql.prepare("DELETE FROM sessions WHERE expires_at <= ?").run(time); },
+    delete(key) {
+      sql.prepare("DELETE FROM sessions WHERE token_hash=?").run(key);
+      sql.prepare("DELETE FROM session_verifications WHERE token_hash=?").run(key);
+    },
+    revokeEmail(email) {
+      sql.prepare("DELETE FROM session_verifications WHERE token_hash IN (SELECT token_hash FROM sessions WHERE email=?)").run(email);
+      sql.prepare("DELETE FROM sessions WHERE email=?").run(email);
+    },
+    prune(time) {
+      sql.prepare("DELETE FROM sessions WHERE expires_at <= ?").run(time);
+      sql.prepare("DELETE FROM session_verifications WHERE token_hash NOT IN (SELECT token_hash FROM sessions)").run();
+    },
+  };
+  // Authentication secrets never enter business snapshots, user exports or browser storage.
+  const credentialStore = {
+    get(email) { return sql.prepare("SELECT password_hash FROM auth_credentials WHERE email=?").get(email)?.password_hash; },
+    set(email, encoded) { sql.prepare("INSERT OR REPLACE INTO auth_credentials VALUES (?, ?)").run(email, encoded); },
   };
   return {
-    filename, readState, writeState, transaction, sessionStore,
+    filename, readState, writeState, transaction, sessionStore, credentialStore,
     findOperation(email, requestId) {
       return sql.prepare("SELECT fingerprint, result FROM operations WHERE email=? AND request_id=?").get(email, requestId);
     },
