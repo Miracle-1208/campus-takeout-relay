@@ -39,10 +39,12 @@ import XCTest
         attach(app, name: "image-save-options")
         app.alerts.buttons["取消"].tap()
         app.webViews.buttons["导出测试记录"].tap()
-        XCTAssertTrue(app.alerts["保存文件"].waitForExistence(timeout: 15))
+        let saved = app.alerts["保存文件"].waitForExistence(timeout: 15)
+        XCTAssertTrue(saved, app.debugDescription)
         XCTAssertTrue(app.alerts.buttons["存储到文件"].exists)
         attach(app, name: "json-save-options")
         app.alerts.buttons["取消"].tap()
+        XCTAssertTrue(app.webViews.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "导出来源：blob:https://lazyfrog.cn/")).firstMatch.exists)
     }
 
     func testOfflineRetry() {

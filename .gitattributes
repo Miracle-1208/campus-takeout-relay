@@ -11,3 +11,5 @@
 /LICENSE -text
 /release-manifest.json -text
 /assets/** -text
+/mobile/ios/**/*.sh text eol=lf
+/mobile/android/gradlew text eol=lf

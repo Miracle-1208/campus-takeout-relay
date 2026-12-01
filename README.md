@@ -2,7 +2,7 @@
 
 [打开懒了蛙正式站](https://lazyfrog.cn/)
 
-Android 测试 App 的构建、安装和三端关系见 [手机端说明](mobile/README.md)。在本目录运行 `npm run android:build` 可生成 APK。
+Android APK 和 iOS 工程的构建、安装及三端关系见 [手机端说明](mobile/README.md)。在本目录运行 `npm run android:build` 可生成 APK；iOS 的 Xcode 工程与云端构建说明见 [iOS 说明](mobile/ios/README.md)。iPhone 真机安装仍需苹果签名。
 
 本目录基于 `production` 的 `88096ad` 创建试用分支 `feat/wechat-trial`。新订单按人民币报价，发布者和接单者至少填写微信号或上传微信收款码，通过微信自行付款。无需积分、充值或提现；历史测试积分订单仍按原规则保存。本地修改和生成部署包不代表正式站已经更新。
 

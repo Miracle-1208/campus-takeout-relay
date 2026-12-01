@@ -150,7 +150,9 @@ final class WebViewController: UIViewController, WKNavigationDelegate, WKUIDeleg
     private func openHome() {
         #if DEBUG
         if ProcessInfo.processInfo.arguments.contains("--ui-tests") {
-            web.loadHTMLString(UITestFixture.html, baseURL: AppPolicy.home)
+            // A simulated response gives Blob downloads the same HTTPS origin as
+            // the real page; a local HTML string is not a network response.
+            web.loadSimulatedRequest(URLRequest(url: AppPolicy.home), responseHTML: UITestFixture.html)
             return
         }
         #endif
