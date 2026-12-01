@@ -69,7 +69,7 @@
   for (const action of ["updateProfile", "recharge", "withdraw", "refundTopup", "publish", "accept",
     "pickup", "startDelivery", "notifyArrival", "arrive", "deliver", "confirm", "cancel", "downstairs", "abandon",
     "increaseBudget", "propose", "acceptProposal", "resumeNegotiation", "dispute", "report", "appeal",
-    "resolveCase", "review", "sendMessage", "readNotices"])
+    "resolveCase", "review", "sendMessage", "readNotices", "markWechatPaid", "confirmWechatReceived"])
     S[action] = (...args) => mutate(action, args);
   window.Store = S;
 })();

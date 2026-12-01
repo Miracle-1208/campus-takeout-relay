@@ -16,6 +16,30 @@
     SESSION =
       C.AUTH_MODE === "server" ? "ctr_mail_session_v2" : "ctr_session_v2",
     DAY = 86400000;
+  const trial = C.TRANSACTION_MODE === "wechat";
+  const offline = (t) => t.paymentMode === "wechat";
+  const money = (cents) => (cents / 100).toFixed(2);
+  function yuan(value, min, max, label) {
+    const text = String(value ?? "").trim();
+    if (!/^\d+(?:\.\d{1,2})?$/.test(text)) fail(`${label}请填写金额，最多两位小数`);
+    const [whole, fraction = ""] = text.split(".");
+    const cents = Number(whole) * 100 + Number(fraction.padEnd(2, "0"));
+    if (!Number.isSafeInteger(cents) || cents < min || cents > max)
+      fail(`${label}需为 ${money(min)}–${money(max)} 元`);
+    return cents;
+  }
+  const amountFor = (t, value, min, max, label) =>
+    offline(t) ? yuan(value, min, max, label) : integer(value, min, max, label);
+  function wechatInfo(f, fallback = {}, required = true) {
+    const id = String(f.wechatId ?? fallback.wechatId ?? "").trim();
+    if (id && !/^[A-Za-z][A-Za-z0-9_-]{5,19}$/.test(id))
+      fail("微信号需为 6–20 位，以字母开头，可含数字、下划线和减号");
+    const qr = yes(f.removeWechatQr) ? null
+      : f.wechatQr === undefined ? copy(fallback.wechatQr || null) : photo(f.wechatQr);
+    if (required && !id && !qr) fail("请填写自己的微信号或上传微信收款码，至少一项");
+    return { wechatId: id, wechatQr: qr };
+  }
+  const paymentOpen = (t) => offline(t) && t.payment?.status === "pending" && !!t.settlement;
   const CLOSED = new Set(["completed", "cancelled"]);
   const blank = () => ({
     version: 2,
@@ -69,6 +93,7 @@
         expired = true;
         t.private = {};
         t.photos = {};
+        if (!paymentOpen(t)) t.wechat = {};
         t.purged = true;
         db.messages[t.id] = [];
         for (const c of Object.values(db.cases))
@@ -268,6 +293,14 @@
     delete v.accessGender;
     v.private = {};
     v.photos = {};
+    // Contact/payment details never enter the hall, delegate view or another relay leg.
+    v.wechat = {};
+    if (!listing && offline(t) && (isPub || isRunner)) {
+      if (isPub) v.wechat.publisher = copy(t.wechat?.publisher);
+      if (t.runnerId && (live(t) || paymentOpen(t)))
+        v.wechat = copy(t.wechat || {});
+    }
+    if (!(isPub || isRunner || isAdmin)) delete v.payment;
     if (access) {
       if (isPub || isAdmin) {
         v.private = copy(t.private);
@@ -350,7 +383,7 @@
       createdAt: now(),
     };
     db.users[u.id] = u;
-    credit(u, "bonus", C.SIGNUP_BONUS, "注册活动测试赠分");
+    if (!trial) credit(u, "bonus", C.SIGNUP_BONUS, "注册活动测试赠分");
     return u;
   }
   function sendCode(email) {
@@ -403,7 +436,7 @@
         if (inviter) {
           u.invitedBy = inviter.id;
           inviter.invitedCount++;
-          if (inviter.invitedCount % C.INVITE_BATCH === 0)
+          if (!trial && inviter.invitedCount % C.INVITE_BATCH === 0)
             credit(inviter, "bonus", C.INVITE_REWARD, "邀请活动测试赠分");
         }
       }
@@ -425,10 +458,12 @@
       if (u.building === "35楼" && !["男", "女"].includes(f.gender)) fail("请填写35楼门禁匹配所需的性别");
       u.gender = u.building === "35楼" ? f.gender : "";
       u.accessConfirmed = yes(f.accessConfirmed);
+      if (trial) Object.assign(u, wechatInfo(f, u, false));
       return u;
     });
   }
   function recharge(yuan) {
+    if (trial) fail("试用版通过微信自行付款，无需充值积分");
     return change(() => {
       if (!C.DEMO_MODE) fail("真实支付尚未开放");
       const u = auth(),
@@ -438,6 +473,7 @@
     });
   }
   function withdraw(points) {
+    if (trial) fail("试用版没有平台余额或提现，请查看微信收款记录");
     return change(() => {
       if (!C.DEMO_MODE) fail("真实支付尚未开放");
       const u = auth(),
@@ -449,6 +485,7 @@
     });
   }
   function refundTopup(points) {
+    if (trial) fail("试用版退款由双方在微信中处理");
     return change(() => {
       if (!C.DEMO_MODE) fail("真实支付尚未开放");
       const u = auth(),
@@ -508,20 +545,22 @@
       if (!r || r.id === u.id) fail("请填写已注册的代收同学邮箱");
       recipientId = r.id;
     }
-    const reward = integer(
+    const contact = trial ? wechatInfo(f, u) : null;
+    const parseAmount = trial ? yuan : integer;
+    const reward = parseAmount(
         relay ? f.reward1 : f.reward,
-        C.MIN_REWARD,
+        trial ? 1 : C.MIN_REWARD,
         100000,
-        "跑腿费积分",
+        "跑腿费",
       ),
       reward2 = relay
-        ? integer(f.reward2, C.MIN_REWARD, 100000, "第二段跑腿费")
+        ? parseAmount(f.reward2, trial ? 1 : C.MIN_REWARD, 100000, "第二段跑腿费")
         : 0;
     const mealBudget =
       service === "canteen_buy"
-        ? integer(f.mealBudget, 1, 10000, "餐费预算积分")
+        ? parseAmount(f.mealBudget, 1, trial ? 100000 : 10000, "餐费预算")
         : 0;
-    if (reward + reward2 + mealBudget > spendable(u))
+    if (!trial && reward + reward2 + mealBudget > spendable(u))
       fail(
         `需锁定 ${reward + reward2 + mealBudget} 积分，请先补充余额`,
       );
@@ -547,6 +586,8 @@
         groupId,
         ...spec,
         service,
+        paymentMode: trial ? "wechat" : "points",
+        wechat: trial ? { publisher: copy(contact) } : {},
         publisherId: u.id,
         runnerId: null,
         recipientId,
@@ -589,8 +630,8 @@
         escrow: {},
       };
       db.tasks[t.id] = t;
-      t.escrow.labor = lock(u, t.reward, "锁定跑腿费", t);
-      t.escrow.meal = lock(u, t.mealBudget, "锁定餐费预算", t);
+      t.escrow.labor = trial ? { topup: 0, earnings: 0, bonus: 0 } : lock(u, t.reward, "锁定跑腿费", t);
+      t.escrow.meal = trial ? { topup: 0, earnings: 0, bonus: 0 } : lock(u, t.mealBudget, "锁定餐费预算", t);
       event(
         t,
         relay
@@ -600,6 +641,7 @@
       );
       made.push(t);
     }
+    if (trial) Object.assign(u, contact);
     u.publishDefaults = { building: u.building, floor: u.floor, pickups: { ...u.publishDefaults?.pickups, ...(type === 3 ? {} : { [service]: pickup }) },
       room: room || (u.publishDefaults?.building === u.building && u.publishDefaults.floor === u.floor ? u.publishDefaults.room : ""), limitMin, waitMin, handoff, waitAgreement: made[0].waitAgreement };
     return made[0];
@@ -622,12 +664,17 @@
       event(t, "发布者改为送到楼下，当面领取", t.publisherId);
     });
   }
-  function accept(id) {
+  function accept(id, f = {}) {
     return change(() => {
       const u = auth("accept"),
         t = get(id),
         why = canTake(t, u);
       if (why) fail(why);
+      if (offline(t)) {
+        const contact = wechatInfo(f, u);
+        t.wechat.runner = copy(contact);
+        Object.assign(u, contact);
+      }
       t.runnerId = u.id;
       t.acceptedAt = now();
       t.status = "accepted";
@@ -669,7 +716,7 @@
         fail("请逐项核对商家、袋数和订单编号，不需拆封");
       const p = photo(f.photo);
       if (t.service === "canteen_buy" && t.step !== 2) {
-        t.mealActual = integer(f.mealActual, 0, t.mealBudget, "实际餐费积分");
+        t.mealActual = amountFor(t, f.mealActual, 0, t.mealBudget, "实际餐费");
         if (!p) fail("食堂代买需上传餐费凭证");
       }
       t.photos.pickup = p;
@@ -735,12 +782,17 @@
     });
   }
   function settle(t, labor, meal, outcome = "completed") {
-    payPart(t, t.escrow.labor, labor, "已完成订单跑腿收益");
-    payPart(t, t.escrow.meal, meal, "食堂餐费实际报销");
+    if (offline(t)) {
+      t.payment = { status: labor + meal > 0 ? "pending" : "not_required", amount: labor + meal,
+        payerMarkedAt: null, payeeConfirmedAt: null };
+    } else {
+      payPart(t, t.escrow.labor, labor, "已完成订单跑腿收益");
+      payPart(t, t.escrow.meal, meal, "食堂餐费实际报销");
+    }
     t.settlement = {
       labor,
       meal,
-      refund: t.reward + t.mealBudget - labor - meal,
+      refund: offline(t) ? 0 : t.reward + t.mealBudget - labor - meal,
       ts: now(),
     };
     t.status = outcome;
@@ -748,7 +800,9 @@
     t.negotiation = null;
     event(
       t,
-      `结算：跑腿费 ${labor}、餐费 ${meal}、退还 ${t.settlement.refund} 测试积分`,
+      offline(t)
+        ? `本段费用已确认：跑腿费 ¥${money(labor)}、餐费 ¥${money(meal)}，由发布者通过微信付给本段接单者；网站未扣款`
+        : `结算：跑腿费 ${labor}、餐费 ${meal}、退还 ${t.settlement.refund} 测试积分`,
       current()?.id,
     );
   }
@@ -774,11 +828,13 @@
   }
   function cancelOne(t, reason) {
     const u = db.users[t.publisherId];
-    refund(u, t.escrow.labor, held(t.escrow.labor), "取消退还跑腿费", t);
-    refund(u, t.escrow.meal, held(t.escrow.meal), "取消退还餐费预算", t);
+    if (!offline(t)) {
+      refund(u, t.escrow.labor, held(t.escrow.labor), "取消退还跑腿费", t);
+      refund(u, t.escrow.meal, held(t.escrow.meal), "取消退还餐费预算", t);
+    }
     t.status = "cancelled";
     t.closedAt = now();
-    event(t, reason || "取消任务并退还未使用积分", current()?.id);
+    event(t, reason || (offline(t) ? "任务已取消；如已在微信付款，请联系对方处理退款" : "取消任务并退还未使用积分"), current()?.id);
   }
   const notStarted = (t) =>
     ["open", "matched", "accepted", "waiting_handoff"].includes(t.status) &&
@@ -803,6 +859,7 @@
       if (!notStarted(t) || (other && !notStarted(other)))
         fail("已有取餐或交接，请通过异常处理协调退出");
       t.runnerId = null;
+      if (offline(t)) delete t.wechat.runner;
       t.status = "open";
       t.deadline = null;
       t.acceptedAt = null;
@@ -825,13 +882,13 @@
         !["open", "matched", "accepted"].includes(t.status)
       )
         fail("仅发布者可在代买取餐前追加预算");
-      const amount = integer(points, 1, 10000 - t.mealBudget, "追加餐费积分"),
-        p = lock(u, amount, "追加餐费预算", t);
+      const amount = amountFor(t, points, 1, (offline(t) ? 100000 : 10000) - t.mealBudget, "追加餐费"),
+        p = offline(t) ? { topup: 0, earnings: 0, bonus: 0 } : lock(u, amount, "追加餐费预算", t);
       t.escrow.meal.topup += p.topup;
       t.escrow.meal.earnings += p.earnings;
       t.escrow.meal.bonus = (t.escrow.meal.bonus ?? 0) + p.bonus;
       t.mealBudget += amount;
-      event(t, `餐费预算追加 ${amount} 积分`, u.id);
+      event(t, offline(t) ? `餐费预算追加 ¥${money(amount)}，双方请先约定如何付款` : `餐费预算追加 ${amount} 积分`, u.id);
     });
   }
   function propose(id, labor, meal) {
@@ -851,14 +908,14 @@
         fail("接力首段异常请申报争议，由管理员确认交接情况后分段处理");
       t.negotiation = {
         by: u.id,
-        labor: integer(labor, 0, t.reward, "跑腿费"),
-        meal: integer(meal || 0, 0, t.mealActual, "餐费报销"),
+        labor: amountFor(t, labor, 0, t.reward, "跑腿费"),
+        meal: amountFor(t, meal || 0, 0, t.mealActual, "餐费报销"),
         previous: t.negotiation?.previous || t.status,
       };
       t.status = "negotiating";
       event(
         t,
-        `提出协商：跑腿费 ${t.negotiation.labor}、餐费 ${t.negotiation.meal} 积分`,
+        offline(t) ? `提出协商：跑腿费 ¥${money(t.negotiation.labor)}、餐费 ¥${money(t.negotiation.meal)}` : `提出协商：跑腿费 ${t.negotiation.labor}、餐费 ${t.negotiation.meal} 积分`,
         u.id,
       );
     });
@@ -1006,8 +1063,8 @@
             fail(
               "尚未完成楼下交接，请先恢复第二段，或申报并处理首段异常，再按两段实际履约结算",
             );
-          const labor = integer(f.labor, 0, t.reward, "本段跑腿费"),
-            meal = integer(f.meal || 0, 0, t.mealBudget, "核实餐费");
+          const labor = amountFor(t, f.labor, 0, t.reward, "本段跑腿费"),
+            meal = amountFor(t, f.meal || 0, 0, t.mealBudget, "核实餐费");
           if (t.step === 1) {
             const second = otherLeg(t);
             if (yes(f.handoffVerified)) {
@@ -1020,7 +1077,7 @@
             } else if (second && live(second)) {
               if (!notStarted(second))
                 fail("第二段已有履约，请分别核实，不能直接取消");
-              cancelOne(second, "首段未完成交接，取消尚未履约的第二段并退款");
+              cancelOne(second, offline(second) ? "首段未完成交接，取消尚未履约的第二段；已付费用请在微信协商退回" : "首段未完成交接，取消尚未履约的第二段并退款");
             }
           }
           settle(t, labor, meal, yes(f.fulfilled) ? "completed" : "cancelled");
@@ -1034,7 +1091,7 @@
           const t = get(c.taskId),
             legs = t.groupId ? [t, otherLeg(t)] : [t];
           if (c.targetId === t.publisherId && legs.every(notStarted))
-            legs.forEach((x) => cancelOne(x, "审核后下架并退还冻结积分"));
+            legs.forEach((x) => cancelOne(x, offline(x) ? "审核后下架；已付费用请在微信协商退回" : "审核后下架并退还冻结积分"));
         } else if (f.action !== "dismiss") fail("请选择驳回或限制违规账号");
       } else if (c.type === "appeal") {
         if (f.action === "restore") {
@@ -1090,7 +1147,7 @@
       return [];
     const history = db.messages[id] || [];
     return copy(
-      !live(t) && u.id !== t.publisherId
+      !live(t) && u.id !== t.publisherId && !(paymentOpen(t) && u.id === t.runnerId)
         ? history.filter((m) => m.from === "system")
         : history,
     );
@@ -1099,7 +1156,7 @@
     return change(() => {
       const t = get(id),
         u = auth();
-      if (!party(t, u) || !t.runnerId || !live(t))
+      if (!party(t, u) || !t.runnerId || (!live(t) && !(paymentOpen(t) && [t.publisherId, t.runnerId].includes(u.id))))
         fail("仅匹配后的订单相关人员可在任务期间聊天");
       text = clean(text, 500);
       if (!text) fail("请输入消息");
@@ -1122,8 +1179,8 @@
         let u = Object.values(db.users).find((x) => x.email === email);
         if (u) return u;
         u = newUser(email, role);
-        Object.assign(u, { building, floor, accessConfirmed: true });
-        credit(u, "topup", 500, "演示账户测试资金");
+        Object.assign(u, { building, floor, accessConfirmed: true, wechatId: "demo_" + email.split("@")[0] });
+        if (!trial) credit(u, "topup", 500, "演示账户测试资金");
         return u;
       }
       const pub = mk("xiaoyu@stu.pku.edu.cn", "45甲楼", 3);
@@ -1140,7 +1197,7 @@
         locker: "A 柜 06 格",
         credential: "测试取餐凭证 6621",
         ready: true,
-        reward: 20,
+        reward: trial ? "2.00" : 20,
         limitMin: 30,
         waitMin: 3,
         handoff: "in_person",
@@ -1149,8 +1206,8 @@
       makeTask(pub, {
         ...base,
         mode: "twostep",
-        reward1: 20,
-        reward2: 10,
+        reward1: trial ? "2.00" : 20,
+        reward2: trial ? "1.00" : 10,
         handoffPlace: "45甲楼一层值班台旁（示例）",
         handoffTime: "双方匹配后在聊天中约定，预计 20 分钟后",
         note: "先匹配两段，再去取餐",
@@ -1160,8 +1217,8 @@
         service: "canteen_buy",
         pickup: "农园食堂",
         merchant: "示例窗口：一份盖饭",
-        mealBudget: 180,
-        reward: 25,
+        mealBudget: trial ? "18.00" : 180,
+        reward: trial ? "2.50" : 25,
         note: "餐费预算 18 元，跑腿费另算",
       });
       db.seeded = true;
@@ -1199,7 +1256,7 @@
             ) / arrived.length,
           )
         : 0,
-      laborPaid: tasks.reduce((s, t) => s + (t.settlement?.labor || 0), 0),
+      laborPaid: tasks.filter(t => offline(t) === trial).reduce((s, t) => s + (t.settlement?.labor || 0), 0),
       repeatPublishers: Object.values(count).filter((n) => n > 1).length,
     };
   }
@@ -1240,6 +1297,20 @@
     arrive,
     deliver,
     confirm,
+    markWechatPaid: (id) => change(() => {
+      const t = get(id), u = auth();
+      if (u.id !== t.publisherId || !paymentOpen(t)) fail("仅发布者可标记待付的微信费用");
+      if (t.payment.payerMarkedAt) return;
+      t.payment.payerMarkedAt = now();
+      event(t, "发布者标记已在微信付款，等待接单者核实到账（网站未核验）", u.id);
+    }),
+    confirmWechatReceived: (id) => change(() => {
+      const t = get(id), u = auth();
+      if (u.id !== t.runnerId || !paymentOpen(t)) fail("仅本段接单者可确认微信到账");
+      t.payment.status = "received";
+      t.payment.payeeConfirmedAt = now();
+      event(t, "接单者确认微信已到账（双方自行确认，网站未核验）", u.id);
+    }),
     cancel, downstairs,
     abandon,
     increaseBudget,
@@ -1314,6 +1385,7 @@
           (t) =>
             t.service === service &&
             t.type === Number(type) &&
+            offline(t) === trial &&
             t.status === "completed",
         )
         .slice(-30)

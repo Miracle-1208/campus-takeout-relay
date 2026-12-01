@@ -1,7 +1,8 @@
-// 试点参数。全部积分均为无现金价值的测试数据。
+// 试用版：人民币报价，双方自行通过微信付款；历史测试积分单保留原规则。
 (function () {
 const config = {
   BRAND: "懒了蛙",
+  TRANSACTION_MODE: "wechat",
   DEMO_MODE: true,
   AUTH_MODE: "unconfigured", // Node 服务通过 runtime-config.js 改为真实邮件验证。
   SIGNUP_BONUS: 50,

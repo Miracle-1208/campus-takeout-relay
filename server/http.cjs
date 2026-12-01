@@ -89,7 +89,7 @@ function createHttpServer({ auth, business, root, publicOrigin, trustedProxy = [
         if (req.method === "POST") {
           if (req.headers.origin !== origin)
             throw new AuthError(403, "INVALID_ORIGIN", "请求来源不匹配");
-          const body = await readJson(req, url.pathname === "/api/actions" ? 1024 * 1024 : 4096);
+          const body = await readJson(req, url.pathname === "/api/actions" ? 2 * 1024 * 1024 : 4096);
           const peer = req.socket.remoteAddress || "unknown";
           const forwarded = String(req.headers["x-forwarded-for"] || "").split(",").map((part) => part.trim());
           let ip = peer;
@@ -151,7 +151,8 @@ function createHttpServer({ auth, business, root, publicOrigin, trustedProxy = [
           "Cache-Control": "no-store",
         });
         return res.end(
-          req.method === "HEAD" ? "" : 'window.CONFIG.AUTH_MODE = "server"; window.CONFIG.RETENTION_DAYS = 0;',
+          req.method === "HEAD" ? "" : 'window.CONFIG.AUTH_MODE = "server"; window.CONFIG.RETENTION_DAYS = 0;' +
+            (business ? 'window.CONFIG.TRANSACTION_MODE = ' + JSON.stringify(business.transactionMode) + ';' : ''),
         );
       }
       const pathname = url.pathname === "/" ? "/index.html" : url.pathname;

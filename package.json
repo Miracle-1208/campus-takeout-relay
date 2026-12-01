@@ -7,7 +7,9 @@
   },
   "description": "校园外卖帮取与食堂配送前端试点原型",
   "scripts": {
-    "test": "node --test tests/store.test.cjs tests/auth.test.cjs tests/mail.test.cjs tests/persistence.test.cjs",
+    "test": "node --test tests/store.test.cjs tests/auth.test.cjs tests/mail.test.cjs tests/persistence.test.cjs tests/wechat-trial.test.cjs",
+    "test:trial-browser": "node tests/browser.trial.cjs",
+    "preview": "node scripts/preview.cjs",
     "test:browser": "node tests/browser.smoke.cjs",
     "test:static-browser": "node tests/run-static-browser.cjs",
     "start": "node server/index.cjs",

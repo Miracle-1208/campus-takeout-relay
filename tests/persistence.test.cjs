@@ -57,7 +57,7 @@ function fixture(t) {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "lanlewa-db-test-"));
   const filename = path.join(directory, "data.sqlite");
   let database = createDatabase(filename), time = 1800000000000;
-  const service = () => createBusinessService({ database, adminEmails: [admin], clock: () => time });
+  const service = () => createBusinessService({ transactionMode: "points", database, adminEmails: [admin], clock: () => time });
   let business = service();
   const action = (email, name, args = [], key = randomUUID()) => business.execute(email, name, args, key);
   for (const email of [pub, runner, other, admin]) {
@@ -153,7 +153,7 @@ test("两个独立服务连接同时抢单，只允许一个成功", async (t) =
   const source = `const { parentPort, workerData } = require('node:worker_threads');
     const { createDatabase } = require(workerData.root + '/server/database.cjs');
     const { createBusinessService } = require(workerData.root + '/server/business.cjs');
-    const db = createDatabase(workerData.filename), service = createBusinessService({ database: db });
+    const db = createDatabase(workerData.filename), service = createBusinessService({ transactionMode: "points", database: db });
     parentPort.postMessage('ready');
     parentPort.once('message', () => {
       try { service.execute(workerData.email, 'accept', [workerData.id], require('node:crypto').randomUUID()); parentPort.postMessage({ ok: true }); }
@@ -198,7 +198,7 @@ test("在线备份可恢复订单与流水，备份不覆盖已有文件", async
   await assert.rejects(f.database.backupTo(target), /已存在/);
   const restored = createDatabase(target);
   try {
-    const service = createBusinessService({ database: restored });
+    const service = createBusinessService({ transactionMode: "points", database: restored });
     assert.equal(service.snapshot(pub, order.id).detail.private.credential, "PRIVATE-CODE");
     assert.deepEqual(service.snapshot(pub).wallet, f.business.snapshot(pub).wallet);
   } finally { restored.close(); }

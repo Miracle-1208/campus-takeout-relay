@@ -17,7 +17,7 @@ const root = path.join(__dirname, "..");
   async function start() {
     database = createDatabase(filename);
     const auth = createAuthService({ sessionStore: database.sessionStore, sendCode: async (email, code) => sent.set(email, code) });
-    server = createHttpServer({ auth, business: createBusinessService({ database }), root, publicOrigin: "http://127.0.0.1" });
+    server = createHttpServer({ auth, business: createBusinessService({ transactionMode: "points", database }), root, publicOrigin: "http://127.0.0.1" });
     await new Promise((resolve) => server.listen(port, "127.0.0.1", resolve));
     port = server.address().port;
     origin = server.publicOrigin = "http://127.0.0.1:" + port;
