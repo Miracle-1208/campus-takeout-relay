@@ -56,6 +56,10 @@ const owner = "owner@pku.edu.cn", runner = "runner@pku.edu.cn", admin = "admin@p
       await page.goto(origin + "/#/" + route);
       await page.locator("#view .page, #view .login-page, #view .campus-home").first().waitFor();
       assert.doesNotMatch(await page.locator("body").innerText(), /积分|充值|提现|赠分|邀请码|余额|流水/);
+      const generatedText = await page.evaluate(() => [...document.querySelectorAll("body *")]
+        .filter(el => el.getClientRects().length && getComputedStyle(el).visibility !== "hidden")
+        .flatMap(el => ["::before", "::after"].map(pseudo => getComputedStyle(el, pseudo).content)).join(" "));
+      assert.doesNotMatch(generatedText, /积分|充值|提现|赠分|邀请码|余额|流水/, "CSS generated text must match the release mode");
       assert.equal(await page.locator('.pts,.wallet,.ledger,.entry-invite,[data-form="recharge"],[data-form="withdraw"],[data-form="refund-topup"]').count(), 0);
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), route + " horizontal overflow");
       if (screenshot) await page.screenshot({ path: path.join(output, screenshot), fullPage: true });
