@@ -141,8 +141,7 @@ p {
 .coin {
   display: none;
 }
-.pts::after,
-.task-side .reward::after {
+.pts::after {
   content: "积分";
   color: var(--muted);
   font: 400 12px var(--font);
