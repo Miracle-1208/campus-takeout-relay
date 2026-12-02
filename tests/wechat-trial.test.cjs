@@ -345,25 +345,103 @@ test("简化图文持久化，接单后开放，退出和结束撤权；大厅�
   assert.deepEqual(f.view(pub).ledger, []);
 });
 
-test("简化食堂代买不被隐藏餐费预算阻挡，完成只记录跑腿费，余额保持不变", t => {
+test("简化食堂代买接单后直接确认收货，不生成平台付款或结算记录", t => {
   const f = fixture(t);
   const order = f.act(pub, "publish", { simple: true, ...destination, service: "canteen_buy", reward: "3.50", details: "农园买饭送到37楼，餐费微信约定，contact_123" });
   f.act(runner, "accept", order.id);
-  f.act(runner, "pickup", order.id, { merchantChecked: true, bagsChecked: true, orderChecked: true });
-  f.act(runner, "startDelivery", order.id);
   f.advance(10 * 60000);
-  f.act(runner, "arrive", order.id);
-  f.act(runner, "deliver", order.id, picture);
   f.act(pub, "confirm", order.id);
   const task = f.view(pub, order.id).detail;
-  assert.equal(task.payment.amount, 350);
+  assert.equal(task.status, "completed");
+  assert.equal(task.payment, undefined);
+  assert.equal(task.settlement, undefined);
+  assert.equal(task.photos.delivery, undefined);
   assert.deepEqual(f.view(runner, order.id).detail.private, {});
-  f.act(pub, "markWechatPaid", order.id);
-  f.act(runner, "confirmWechatReceived", order.id);
-  assert.equal(f.view(pub, order.id).detail.payment.status, "received");
+  assert.throws(() => f.act(pub, "markWechatPaid", order.id), /通过微信/);
+  assert.throws(() => f.act(runner, "confirmWechatReceived", order.id), /通过微信/);
   assert.deepEqual(f.view(pub).ledger, []);
   assert.deepEqual(f.view(runner).ledger, []);
   assert.equal(f.view(admin).metrics.averageMinutes, 10);
+  assert.equal(f.view(admin).metrics.completedQuotes, 350);
+});
+
+test("确认收货仅发布者可操作，重复确认不重复通知，完成后释放接单名额并撤销凭证访问", t => {
+  const f = fixture(t);
+  const publish = () => f.act(pub, "publish", { simple: true, ...destination, service: "takeout", reward: "2.35", details: "微信 contact_123", images: [picture] });
+  const first = publish(), secondTask = publish(), third = publish();
+  assert.throws(() => f.act(pub, "confirm", first.id), /不能确认收货/);
+  f.act(runner, "accept", first.id);
+  f.act(runner, "accept", secondTask.id);
+  assert.throws(() => f.act(runner, "accept", third.id), /最多接/);
+  assert.equal(f.view(pub, first.id).detail.canConfirm, true);
+  for (const who of [runner, outsider, admin]) {
+    assert.equal(f.view(who, first.id).detail.canConfirm, false);
+    assert.throws(() => f.act(who, "confirm", first.id), /仅发布者/);
+  }
+  const key = randomUUID();
+  f.business.execute(pub, "confirm", [first.id], key);
+  const completed = f.database.readState().tasks[first.id];
+  f.advance(60000);
+  f.business.execute(pub, "confirm", [first.id], key);
+  f.act(pub, "confirm", first.id);
+  assert.deepEqual(f.database.readState().tasks[first.id], completed);
+  assert.equal(f.view(runner).notices.filter(n => n.taskId === first.id && n.text.includes("确认收货")).length, 1);
+  assert.equal(completed.payment, undefined);
+  assert.equal(completed.settlement, undefined);
+  assert.equal(completed.photos.delivery, undefined);
+  assert.deepEqual(f.view(runner, first.id).detail.private, {});
+  assert.deepEqual(f.view(runner, first.id).detail.photos, {});
+  assert.equal(f.view(pub, first.id).detail.photos.attachments.length, 1);
+  assert.deepEqual(f.view(pub).quotes["takeout:2"], { count: 1, median: 235 });
+  f.act(runner, "accept", third.id);
+  f.restart();
+  assert.equal(f.view(pub, first.id).detail.status, "completed");
+  assert.equal(f.view(pub, first.id).detail.canConfirm, false);
+});
+
+test("简化任务拒绝旧客户端的核验、配送、交付、聊天、评价与付款操作", t => {
+  const f = fixture(t), order = f.act(pub, "publish", { simple: true, ...destination, service: "takeout", reward: "2", details: "微信 contact_123" });
+  f.act(runner, "accept", order.id);
+  const before = f.database.readState();
+  for (const [action, ...args] of [
+    ["pickup", {}], ["startDelivery"], ["notifyArrival"], ["arrive"], ["deliver", picture],
+    ["increaseBudget", 1], ["propose", 1, 0], ["acceptProposal"], ["resumeNegotiation"],
+    ["markWechatPaid"], ["confirmWechatReceived"], ["sendMessage", "旧页面消息"], ["review", 5, "评价"],
+  ]) assert.throws(() => f.act(runner, action, order.id, ...args), /通过微信.*确认收货/);
+  assert.deepEqual(f.database.readState(), before);
+});
+
+test("已有简化任务的中间状态可直接确认收货；历史付款记录保留但不再显示待付款", t => {
+  const f = fixture(t);
+  for (const status of ["picked_up", "delivering", "arrived", "delivered", "stored", "negotiating"]) {
+    const order = f.act(pub, "publish", { simple: true, ...destination, service: "takeout", reward: "2", details: "微信 contact_123" });
+    f.act(runner, "accept", order.id);
+    f.database.transaction(() => {
+      const before = f.database.readState(), after = structuredClone(before);
+      after.tasks[order.id].status = status;
+      f.database.writeState(before, after);
+    }, true);
+    assert.equal(f.view(pub, order.id).detail.canConfirm, true);
+    f.act(pub, "confirm", order.id);
+    assert.equal(f.view(pub, order.id).detail.status, "completed");
+    assert.equal(f.view(pub, order.id).detail.payment, undefined);
+  }
+  const old = f.view(pub).tasks[0];
+  f.database.transaction(() => {
+    const before = f.database.readState(), after = structuredClone(before);
+    after.tasks[old.id].payment = { status: "pending", amount: 200, payerMarkedAt: null, payeeConfirmedAt: null };
+    after.tasks[old.id].settlement = { labor: 200, meal: 0, refund: 0 };
+    f.database.writeState(before, after);
+  }, true);
+  const before = f.database.readState();
+  f.restart();
+  assert.equal(f.view(pub, old.id).detail.payment, undefined);
+  assert.equal(f.view(pub, old.id).detail.settlement, undefined);
+  assert.equal(JSON.parse(f.business.exportMine(pub)).tasks.find(t => t.id === old.id).payment, undefined);
+  assert.deepEqual(f.database.readState(), before);
+  const cancelled = f.act(pub, "publish", { simple: true, ...destination, service: "up", reward: "1", details: "微信 contact_123" });
+  f.act(pub, "cancel", cancelled.id);
+  assert.throws(() => f.act(pub, "confirm", cancelled.id), /不能确认收货/);
 });
 
 test("真实 HTTP 会话保存大图与收款码及六张简化任务图片，拒绝匿名和跨域写入", async t => {
@@ -433,7 +511,6 @@ test("旧的简化任务没有目的地字段时仍可读取和履约，不从�
   assert.equal(listed.deliveryLocation, undefined);
   assert.deepEqual(listed.private, {});
   f.act(runner, "accept", order.id);
-  f.deliver(order.id);
   f.act(pub, "confirm", order.id);
   assert.equal(f.view(pub, order.id).detail.status, "completed");
 });
