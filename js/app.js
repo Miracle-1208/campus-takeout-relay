@@ -317,7 +317,7 @@
       const rank = t => t.building === u.building ? 0 : onRoute.has(t.building) ? 1 : 2;
       tasks.sort((a, b) => rank(a) - rank(b));
     }
-    return `<section class="page">${u && !u.building ? '<div class="banner">请先填写宿舍楼和楼层。<a href="#/me">完善资料</a></div>' : ""}<div class="head"><div><h2>任务大厅</h2></div><a class="btn" href="#/publish">发布任务</a></div><p class="muted">每人同时最多接 ${C.MAX_ACTIVE_TASKS} 单，接力预约也计入上限。照片和取餐码不在大厅展示。</p><form class="inline" data-form="taskSearch" role="search"><input type="search" name="query" aria-label="搜索悬赏" placeholder="搜取餐点、楼栋、送达位置、任务编号…" maxlength="100" value="${esc(taskQuery)}"><button class="btn">搜索</button></form>${select("taskSort", "悬赏排序", { ...(u?.building ? {near:"顺路优先（同楼、配送途经楼）"} : {}), latest:"最新发布", high:"跑腿费从高到低", low:"跑腿费从低到高" }, sort)}<div class="chips">${Object.entries(
+    return `<section class="page">${u && !u.building ? '<div class="banner">请先填写宿舍楼和楼层。<a href="#/me">完善资料</a></div>' : ""}<div class="head"><div><h2>任务大厅</h2></div><a class="btn" href="#/publish">发布任务</a></div><p class="muted">每人同时最多接 ${C.MAX_ACTIVE_TASKS} 单</p><form class="inline" data-form="taskSearch" role="search"><input type="search" name="query" aria-label="搜索悬赏" placeholder="搜取餐点、楼栋、送达位置、任务编号…" maxlength="100" value="${esc(taskQuery)}"><button class="btn">搜索</button></form>${select("taskSort", "悬赏排序", { ...(u?.building ? {near:"顺路优先（同楼、配送途经楼）"} : {}), latest:"最新发布", high:"跑腿费从高到低", low:"跑腿费从低到高" }, sort)}<div class="chips">${Object.entries(
       {
         all: "全部",
         ...(u ? { can: "我能接的" } : {}),
