@@ -20,7 +20,7 @@ const output = path.join(root, ".test-output", "trial");
   async function start() {
     database = createDatabase(filename);
     const auth = createAuthService({ sessionStore: database.sessionStore, sendCode: async (email, code) => codes.set(email, code) });
-    server = createHttpServer({ auth, business: createBusinessService({ database }), root, publicOrigin: "http://127.0.0.1" });
+    server = createHttpServer({ auth, business: createBusinessService({ database, transactionMode: "wechat" }), root, publicOrigin: "http://127.0.0.1" });
     await new Promise(resolve => server.listen(port, "127.0.0.1", resolve));
     port = server.address().port;
     origin = server.publicOrigin = "http://127.0.0.1:" + port;
@@ -65,18 +65,16 @@ const output = path.join(root, ".test-output", "trial");
     await noPoints(pub); await noOverflow(pub);
     await login(runner, "trialrunner@pku.edu.cn", "接单同学");
     await pub.goto(origin + "/#/publish");
-    const f = pub.locator('form[data-form="publish"]');
-    await f.getByLabel("柜号 / 格口", { exact: true }).fill("A06");
-    await f.locator('[name="ready"]').check();
-    await f.getByLabel("跑腿费（元）", { exact: true }).fill("2.35");
-    assert.equal(await f.getByLabel("我的微信号", { exact: true }).inputValue(), "publisher_wx");
-    await f.getByLabel("我的微信号", { exact: true }).fill("");
-    await f.getByRole("button", { name: "确认约定，发布任务" }).click();
-    await pub.getByText("请填写自己的微信号或上传微信收款码，至少一项", { exact: true }).waitFor();
-    await f.getByLabel("我的微信号", { exact: true }).fill("publisher_wx");
+    await pub.locator('form[data-form="publish"]').waitFor();
     await noPoints(pub); await noOverflow(pub);
     await screenshot(pub, "publish-mobile.png");
-    await f.getByRole("button", { name: "确认约定，发布任务" }).click();
+    // This suite retains legacy contact/QR coverage; simplified forms are
+    // exercised through the UI in browser.publish.cjs.
+    const legacyId = await pub.evaluate(async () => (await Store.publish({
+      service: "takeout", type: 2, mode: "single", pickup: "南门外卖柜", locker: "A06",
+      ready: true, reward: "2.35", limitMin: 30, waitMin: 0, wechatId: "publisher_wx",
+    })).id);
+    await pub.goto(origin + "/#/task/" + legacyId);
     await pub.waitForURL(/#\/task\//);
     const url = pub.url(), id = url.split("/").at(-1);
     await runner.goto(origin + "/#/tasks");

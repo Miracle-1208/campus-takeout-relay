@@ -57,14 +57,13 @@ const root = path.join(__dirname, "..");
     await pub.locator('form[data-form="recharge"]').getByRole("button").click();
     await pub.getByText("已添加 200 测试积分，没有实际扣款", { exact: true }).waitFor();
     await pub.goto(origin + "/#/publish");
-    const form = pub.locator('form[data-form="publish"]');
-    await form.locator('[name="pickup"]').fill("南门外卖柜");
-    await form.locator('[name="merchant"]').fill("跨设备测试餐厅");
-    await form.locator('[name="locker"]').fill("A06");
-    await form.getByText("补充取餐信息", { exact: true }).click();
-    await form.locator('[name="credential"]:enabled').fill("PRIVATE-4381");
-    await form.locator('[name="ready"]').check();
-    await form.getByRole("button", { name: "确认约定，发布任务" }).click();
+    await pub.locator('form[data-form="publish"]').waitFor();
+    // Create an old-format order to check persistence/points compatibility.
+    const legacyId = await pub.evaluate(async () => (await Store.publish({
+      service: "takeout", type: 2, mode: "single", pickup: "南门外卖柜", merchant: "跨设备测试餐厅",
+      locker: "A06", credential: "PRIVATE-4381", ready: true, reward: 20, limitMin: 30, waitMin: 0,
+    })).id);
+    await pub.goto(origin + "/#/task/" + legacyId);
     await pub.waitForURL(/#\/task\//);
     const orderUrl = pub.url(), id = orderUrl.split("/").at(-1);
     await runner.waitForFunction((id) => Store.listTasks().some((t) => t.id === id), id);

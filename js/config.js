@@ -1,8 +1,8 @@
-// 试用版：人民币报价，双方自行通过微信付款；历史测试积分单保留原规则。
+// 简化发布按人民币报价、双方微信联系；其余页面与历史积分单保留原规则。
 (function () {
 const config = {
   BRAND: "懒了蛙",
-  TRANSACTION_MODE: "wechat",
+  TRANSACTION_MODE: "points", // 仅保留历史页面模式；simple 新任务始终用元，不锁积分。
   DEMO_MODE: true,
   AUTH_MODE: "unconfigured", // Node 服务通过 runtime-config.js 改为真实邮件验证。
   SIGNUP_BONUS: 50,
@@ -11,6 +11,9 @@ const config = {
   POINTS_PER_YUAN: 10,
   MIN_REWARD: 5,
   MAX_ACTIVE_TASKS: 2,
+  MAX_TASK_IMAGES: 6,
+  MAX_TASK_IMAGE_LENGTH: 300000,
+  MAX_TASK_DETAILS: 5000,
   DEFAULT_WAIT_MIN: 5,
   RETENTION_DAYS: 7,
   BAN_STRIKES: 3,
@@ -61,6 +64,7 @@ const config = {
   },
   SERVICES: {
     takeout: "外卖帮取",
+    up: "楼内帮送",
     canteen_buy: "食堂代买",
     canteen_pickup: "食堂代取",
   },

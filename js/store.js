@@ -32,6 +32,7 @@
     offline(t) ? yuan(value, min, max, label) : integer(value, min, max, label);
   function wechatInfo(f, fallback = {}, required = true) {
     const id = String(f.wechatId ?? fallback.wechatId ?? "").trim();
+    if (/^wxid/i.test(id)) fail("请填写可以搜索添加的微信号，不要使用 wxid 开头的微信号");
     if (id && !/^[A-Za-z][A-Za-z0-9_-]{5,19}$/.test(id))
       fail("微信号需为 6–20 位，以字母开头，可含数字、下划线和减号");
     const qr = yes(f.removeWechatQr) ? null
@@ -260,7 +261,7 @@
       return "关联接力段正在审核或已结束，请先协调处理";
     if ([t.publisherId, t.recipientId].includes(u.id))
       return "不能接自己的任务或代收任务";
-    if (!u.building || !u.floor) return "请先填写宿舍楼和楼层";
+    if (!t.simple && (!u.building || !u.floor)) return "请先填写宿舍楼和楼层";
     if (
       C.TASK_TYPES[t.type].sameFloor &&
       (u.building !== t.building || u.floor !== t.floor || !u.accessConfirmed)
@@ -646,8 +647,49 @@
       room: room || (u.publishDefaults?.building === u.building && u.publishDefaults.floor === u.floor ? u.publishDefaults.room : ""), limitMin, waitMin, handoff, waitAgreement: made[0].waitAgreement };
     return made[0];
   }
+  function makeSimpleTask(u, f) {
+    const service = f.service;
+    if (!Object.hasOwn(C.SERVICES, service)) fail("请选择需要的帮助");
+    const details = String(f.details ?? "").trim();
+    if (details.length > C.MAX_TASK_DETAILS) fail(`任务说明最多 ${C.MAX_TASK_DETAILS} 字`);
+    if (/wxid[_a-z0-9-]*/i.test(details))
+      fail("请填写可以搜索添加的微信号，不要使用 wxid 开头的微信号");
+    const images = f.images ?? [];
+    if (!Array.isArray(images) || images.length > C.MAX_TASK_IMAGES)
+      fail(`最多上传 ${C.MAX_TASK_IMAGES} 张图片`);
+    const attachments = images.map(value => {
+      const p = photo(value);
+      if (!p || p.data.length > C.MAX_TASK_IMAGE_LENGTH) fail("图片较大，请重新上传压缩后的图片");
+      return p;
+    });
+    if (!details && !attachments.length) fail("请填写任务说明或上传取餐图片");
+    const reward = yuan(f.reward, 1, 100000, "跑腿费");
+    let shortId;
+    do { shortId = Math.random().toString(36).slice(2, 8).toUpperCase(); }
+    while (Object.values(db.tasks).some(t => t.shortId === shortId));
+    // Keep free text and images together in the existing private projection.
+    // No structured route, deadline, meal budget or points escrow is inferred.
+    const t = {
+      id: uid("t"), shortId, simple: true, groupId: null, type: 2, step: 0,
+      service, paymentMode: "wechat", wechat: {}, publisherId: u.id,
+      runnerId: null, recipientId: null, building: "", floor: 0,
+      pickup: "", merchant: "", bags: null, limitMin: null, waitMin: 0,
+      note: "", handoff: "in_person", storageAllowed: false, storageLocation: "",
+      handoffPlace: "", handoffTime: "", waitAgreement: "交接安排由双方通过微信协商",
+      mealBudget: 0, mealActual: 0, reward,
+      private: { details }, photos: { attachments }, status: "open",
+      acceptedAt: null, deadline: null, arrivedAt: null, closedAt: null,
+      negotiation: null, timeline: [], createdAt: now(),
+      escrow: { labor: { topup: 0, earnings: 0, bonus: 0 }, meal: { topup: 0, earnings: 0, bonus: 0 } },
+    };
+    db.tasks[t.id] = t;
+    event(t, "已发布，等待接单；双方直接加微信联系", u.id);
+    return t;
+  }
   function publish(f) {
-    return change(() => projection(makeTask(auth("publish"), f), current()));
+    return change(() => projection(
+      (f.simple === true ? makeSimpleTask : makeTask)(auth("publish"), f), current(),
+    ));
   }
 
   function downstairs(id) {
@@ -670,7 +712,7 @@
         t = get(id),
         why = canTake(t, u);
       if (why) fail(why);
-      if (offline(t)) {
+      if (offline(t) && !t.simple) {
         const contact = wechatInfo(f, u);
         t.wechat.runner = copy(contact);
         Object.assign(u, contact);
@@ -694,7 +736,7 @@
             u.id,
           );
         }
-      } else t.deadline = now() + t.limitMin * 60000;
+      } else t.deadline = t.simple ? null : now() + t.limitMin * 60000;
       event(t, `${u.nickname} 已接单`, u.id);
       return projection(t, u);
     });
@@ -715,7 +757,7 @@
       if (![f.merchantChecked, f.bagsChecked, f.orderChecked].every(yes))
         fail("请逐项核对商家、袋数和订单编号，不需拆封");
       const p = photo(f.photo);
-      if (t.service === "canteen_buy" && t.step !== 2) {
+      if (!t.simple && t.service === "canteen_buy" && t.step !== 2) {
         t.mealActual = amountFor(t, f.mealActual, 0, t.mealBudget, "实际餐费");
         if (!p) fail("食堂代买需上传餐费凭证");
       }
@@ -1251,7 +1293,7 @@
         ? Math.round(
             arrived.reduce(
               (s, t) =>
-                s + (t.arrivedAt - (t.deadline - t.limitMin * 60000)) / 60000,
+                s + (t.arrivedAt - (t.simple ? t.acceptedAt : t.deadline - t.limitMin * 60000)) / 60000,
               0,
             ) / arrived.length,
           )

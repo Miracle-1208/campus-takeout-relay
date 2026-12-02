@@ -207,7 +207,100 @@ test("切换试用模式保留历史积分单原单位与余额，新单不引�
   assert.equal(f.view(pub).wallet.available, before);
 });
 
-test("真实 HTTP 会话保存大图与收款码，拒绝匿名和跨域写入", async t => {
+test("简化发布各类服务只需说明和元报价，不要求资料、旧字段或微信表单，不扣积分", t => {
+  const f = fixture(t, "points"), email = "fresh@pku.edu.cn";
+  f.business.register(email);
+  const before = f.view(email).wallet;
+  const ledger = f.view(email).ledger;
+  for (const service of ["takeout", "canteen_pickup", "canteen_buy", "up"]) {
+    const order = f.act(email, "publish", { simple: true, service, reward: "2.35",
+      details: "南门取餐，送到37楼6层。微信：contact_123，取餐码 1234。", limitMin: 5, reward1: 999, paymentMode: "points" });
+    const task = f.view(email, order.id).detail;
+    assert.equal(task.simple, true);
+    assert.equal(task.reward, 235);
+    assert.equal(task.paymentMode, "wechat");
+    assert.equal(task.deadline, null);
+    assert.equal(task.limitMin, null);
+    assert.equal(task.mealBudget, 0);
+    assert.equal(task.building, "");
+    assert.deepEqual(task.escrow.labor, { topup: 0, earnings: 0, bonus: 0 });
+  }
+  assert.deepEqual(f.view(email).wallet, before);
+  assert.deepEqual(f.view(email).ledger, ledger);
+});
+
+test("简化发布支持纯文字、纯图片、图文；服务端拒绝空内容、超限图片和无效金额", t => {
+  const f = fixture(t);
+  const simple = { simple: true, service: "takeout", reward: "0.29", details: "南门到37楼，微信 contact_123" };
+  for (const changes of [{}, { details: "", images: [picture] }, { images: Array(6).fill(picture) }]) {
+    const order = f.act(pub, "publish", { ...simple, ...changes });
+    const task = f.view(pub, order.id).detail;
+    assert.equal(task.reward, 29);
+    assert.equal(task.photos.attachments.length, changes.images?.length || 0);
+  }
+  for (const changes of [
+    { details: "  " }, { details: "x".repeat(5001) }, { images: Array(7).fill(picture) },
+    { images: {} }, { images: [null] }, { images: [{ data: "https://invalid.test/pic.png" }] },
+    { images: [{ data: "data:image/png;base64," + "A".repeat(700000) }] },
+    { details: "微信 WxId_abc123" }, { service: "invalid" },
+    ...["0", "-1", "1.001", "1e2", "1000.01", ""].map(reward => ({ reward })),
+  ]) assert.throws(() => f.act(pub, "publish", { ...simple, ...changes }));
+  assert.equal(f.view(pub).tasks.length, 3, "rejected payloads create no task");
+});
+
+test("简化图文持久化，接单后开放，退出和结束撤权；大厅和无关用户不泄露", t => {
+  const f = fixture(t), newcomer = "newrunner@pku.edu.cn";
+  f.business.register(newcomer);
+  const body = { simple: true, service: "takeout", reward: "5", details: "PRIVATE-CODE contact_123", images: [picture, picture] };
+  const key = randomUUID();
+  const order = f.business.execute(pub, "publish", [body], key);
+  assert.deepEqual(f.business.execute(pub, "publish", [body], key), order);
+  assert.equal(f.view(pub).tasks.length, 1);
+  f.restart();
+  assert.equal(f.view(pub, order.id).detail.private.details, body.details);
+  for (const who of [pub, newcomer, outsider, admin]) {
+    assert.deepEqual(f.view(who).tasks[0].private, {});
+    assert.deepEqual(f.view(who).tasks[0].photos, {});
+  }
+  assert.deepEqual(f.view(newcomer, order.id).detail.private, {});
+  f.act(newcomer, "accept", order.id);
+  assert.equal(f.view(newcomer, order.id).detail.private.details, body.details);
+  assert.equal(f.view(newcomer, order.id).detail.photos.attachments[1].data, picture.data);
+  assert.equal(f.view(newcomer, order.id).detail.deadline, null);
+  f.advance(3 * 60 * 60000);
+  assert.equal(f.view(newcomer, order.id).detail.late, false);
+  assert.deepEqual(f.view(outsider, order.id).detail.private, {});
+  f.act(newcomer, "abandon", order.id);
+  assert.deepEqual(f.view(newcomer, order.id).detail.private, {});
+  f.act(newcomer, "accept", order.id);
+  f.act(pub, "cancel", order.id);
+  assert.deepEqual(f.view(newcomer, order.id).detail.photos, {});
+  assert.equal(f.view(pub, order.id).detail.photos.attachments.length, 2);
+  assert.deepEqual(f.view(pub).ledger, []);
+});
+
+test("简化食堂代买不被隐藏餐费预算阻挡，完成只记录跑腿费，余额保持不变", t => {
+  const f = fixture(t);
+  const order = f.act(pub, "publish", { simple: true, service: "canteen_buy", reward: "3.50", details: "农园买饭送到37楼，餐费微信约定，contact_123" });
+  f.act(runner, "accept", order.id);
+  f.act(runner, "pickup", order.id, { merchantChecked: true, bagsChecked: true, orderChecked: true });
+  f.act(runner, "startDelivery", order.id);
+  f.advance(10 * 60000);
+  f.act(runner, "arrive", order.id);
+  f.act(runner, "deliver", order.id, picture);
+  f.act(pub, "confirm", order.id);
+  const task = f.view(pub, order.id).detail;
+  assert.equal(task.payment.amount, 350);
+  assert.deepEqual(f.view(runner, order.id).detail.private, {});
+  f.act(pub, "markWechatPaid", order.id);
+  f.act(runner, "confirmWechatReceived", order.id);
+  assert.equal(f.view(pub, order.id).detail.payment.status, "received");
+  assert.deepEqual(f.view(pub).ledger, []);
+  assert.deepEqual(f.view(runner).ledger, []);
+  assert.equal(f.view(admin).metrics.averageMinutes, 10);
+});
+
+test("真实 HTTP 会话保存大图与收款码及六张简化任务图片，拒绝匿名和跨域写入", async t => {
   const f = fixture(t), codes = new Map();
   const auth = createAuthService({ sessionStore: f.database.sessionStore, sendCode: async (email, code) => codes.set(email, code) });
   const server = createHttpServer({ auth, business: f.business, root: path.join(__dirname, ".."), publicOrigin: "http://127.0.0.1" });
@@ -223,6 +316,14 @@ test("真实 HTTP 会话保存大图与收款码，拒绝匿名和跨域写入",
   const result = await response.json();
   const state = await (await fetch(origin + "/api/state?task=" + result.result.id, { headers })).json();
   assert.equal(state.detail.wechat.publisher.wechatQr.data.length, 600022);
+  const simple = { action: "publish", args: [{ simple: true, service: "takeout", reward: "2.35", details: "",
+    images: Array.from({ length: 6 }, () => ({ data: "data:image/png;base64," + "A".repeat(299000) })) }], requestId: randomUUID() };
+  const uploaded = await fetch(origin + "/api/actions", { method: "POST", headers, body: JSON.stringify(simple) });
+  assert.equal(uploaded.status, 200);
+  const uploadedId = (await uploaded.json()).result.id;
+  const uploadedState = await (await fetch(origin + "/api/state?task=" + uploadedId, { headers })).json();
+  assert.equal(uploadedState.detail.photos.attachments.length, 6);
+  assert.equal(uploadedState.detail.photos.attachments[5].data.length, 299022);
   const hostile = await fetch(origin + "/api/actions", { method: "POST", headers: { ...headers, Origin: "https://wrong.test" }, body: JSON.stringify(body) });
   assert.equal(hostile.status, 403);
   assert.equal((await fetch(origin + "/api/actions", { method: "POST", headers: { "Content-Type": "application/json", Origin: origin }, body: JSON.stringify(body) })).status, 401);
