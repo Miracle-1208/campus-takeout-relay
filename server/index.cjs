@@ -14,6 +14,9 @@ try {
   let mailClient;
   const auth = createAuthService({
     sessionStore: database.sessionStore,
+    credentialStore: database.credentialStore,
+    usernameStore: database.usernameStore,
+    authTransaction: fn => database.transaction(fn, true),
     async sendCode(email, code) {
       if (!mailClient)
         mailClient = createMailClient(config).catch((error) => {

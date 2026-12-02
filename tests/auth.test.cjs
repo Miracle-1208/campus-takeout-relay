@@ -1,7 +1,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const path = require("node:path");
-const { createAuthService } = require("../server/auth.cjs");
+const { createAuthService, SESSION_MAX_AGE } = require("../server/auth.cjs");
 const { createHttpServer } = require("../server/http.cjs");
 const { readConfig } = require("../server/config.cjs");
 
@@ -169,12 +169,12 @@ test("重新登录轮换会话；登出立即撤销；会话到期拒绝访问",
   advance(60000);
   await auth.requestCode(email, "ip");
   const third = auth.verify(email, sent[2].code, "ip");
-  advance(86400000);
+  advance(SESSION_MAX_AGE * 1000);
   assert.equal(auth.session(third.token), null);
 });
 
 test("HTTP 登录、HttpOnly Cookie、CSRF 限制、静态资源白名单和登出", async (t) => {
-  const { auth, sent } = fixture();
+  const { auth, sent, advance } = fixture();
   const server = createHttpServer({
     auth,
     root: path.join(__dirname, ".."),
@@ -205,11 +205,24 @@ test("HTTP 登录、HttpOnly Cookie、CSRF 限制、静态资源白名单和登�
   const cookie = login.headers.get("set-cookie");
   assert.match(cookie, /HttpOnly/);
   assert.match(cookie, /SameSite=Strict/);
+  assert.match(cookie, /Max-Age=2592000(?:;|$)/);
   assert.equal((await login.json()).user.email, email);
   const session = await fetch(origin + "/api/auth/session", {
     headers: { Cookie: cookie.split(";")[0] },
   });
   assert.equal(session.status, 200);
+  const firstExpiry = (await session.json()).expiresAt;
+  assert.equal(session.headers.get("set-cookie"), null);
+  advance(29 * 86400000);
+  // Rejected cross-origin writes must not keep a session alive.
+  assert.equal((await post("logout", {}, { Cookie: cookie.split(";")[0], Origin: "https://evil.example" })).status, 403);
+  assert.equal(auth.session(cookie.split(";")[0].split("=")[1]).expiresAt, firstExpiry);
+  const renewed = await fetch(origin + "/api/auth/session", { headers: { Cookie: cookie.split(";")[0] } });
+  assert.equal(renewed.status, 200);
+  assert.match(renewed.headers.get("set-cookie"), /Max-Age=2592000(?:;|$)/);
+  assert.ok((await renewed.json()).expiresAt > firstExpiry);
+  advance(2 * 86400000);
+  assert.equal((await fetch(origin + "/api/auth/session", { headers: { Cookie: cookie.split(";")[0] } })).status, 200);
   for (const endpoint of [
     "/.env",
     "/.env.example",
@@ -240,4 +253,40 @@ test("HTTP 登录、HttpOnly Cookie、CSRF 限制、静态资源白名单和登�
     ).status,
     401,
   );
+});
+
+test("会话跨天保留，常用浏览器自动续期；连续 30 天未使用后需重验", async () => {
+  const { auth, sent, advance } = fixture();
+  await auth.requestCode(email, "ip");
+  const first = auth.verify(email, sent[0].code, "ip");
+  assert.equal(auth.session(first.token, { renew: true }).renewed, false);
+  advance(86400000);
+  assert.equal(auth.session(first.token).user.email, email);
+  const renewed = auth.session(first.token, { renew: true });
+  assert.equal(renewed.renewed, true);
+  assert.equal(renewed.expiresAt, first.expiresAt + 86400000);
+  assert.equal(auth.session(first.token, { renew: true }).renewed, false);
+  advance(29 * 86400000);
+  assert.equal(auth.session(first.token).user.email, email);
+  advance(86400000);
+  assert.equal(auth.session(first.token, { renew: true }), null);
+  assert.equal(sent.length, 1);
+});
+
+test("升级前的一天期会话可自动续期；同邮箱不同设备分别保留和退出", async () => {
+  const { createHash } = require("node:crypto");
+  const records = new Map(), now = 1800000000000, token = "old-browser-token";
+  records.set(createHash("sha256").update(token).digest("hex"), { email, expiresAt: now + 86400000 });
+  const upgraded = createAuthService({ now: () => now, sessionStore: records });
+  assert.equal(upgraded.session(token, { renew: true }).expiresAt, now + SESSION_MAX_AGE * 1000);
+  const f = fixture();
+  await f.auth.requestCode(email, "ip-a");
+  const a = f.auth.verify(email, f.sent[0].code, "ip-a");
+  f.advance(60000);
+  await f.auth.requestCode(email, "ip-b");
+  const b = f.auth.verify(email, f.sent[1].code, "ip-b");
+  assert.equal(f.auth.session(a.token).user.email, email);
+  f.auth.logout(b.token);
+  assert.equal(f.auth.session(b.token), null);
+  assert.equal(f.auth.session(a.token).user.email, email);
 });

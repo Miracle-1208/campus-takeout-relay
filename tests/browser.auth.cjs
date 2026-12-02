@@ -37,6 +37,7 @@ const { createBusinessService } = require("../server/business.cjs");
   try {
     await page.goto(base);
     await page.getByRole("link", { name: "登录 / 注册", exact: true }).click();
+    await page.getByRole("link", { name: "邮箱验证", exact: true }).click();
     await page
       .getByLabel("校园邮箱", { exact: true })
       .fill("mailtest@stu.pku.edu.cn");
@@ -69,6 +70,8 @@ const { createBusinessService } = require("../server/business.cjs");
     await page
       .getByRole("button", { name: "登录 / 注册", exact: true })
       .click();
+    await page.waitForURL(/#\/password$/);
+    await page.getByRole("link", { name: "稍后设置，先完善资料", exact: true }).click();
     await page.waitForURL(/#\/me$/);
     assert.equal(await page.locator("[data-switch]").count(), 0);
     assert.equal(await page.locator('[data-act="seed"]').count(), 0);
@@ -103,6 +106,7 @@ const { createBusinessService } = require("../server/business.cjs");
     unavailable = true;
     await page.reload();
     await page.getByRole("link", { name: "登录 / 注册", exact: true }).click();
+    await page.getByRole("link", { name: "邮箱验证", exact: true }).click();
     await page
       .getByLabel("校园邮箱", { exact: true })
       .fill("another@pku.edu.cn");

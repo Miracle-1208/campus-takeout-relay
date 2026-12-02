@@ -16,6 +16,7 @@
     SESSION =
       C.AUTH_MODE === "server" ? "ctr_mail_session_v2" : "ctr_session_v2",
     DAY = 86400000;
+  const REMEMBERED_SESSION = "ctr_demo_login_v1", LOGIN_DAYS = 30;
   const trial = C.TRANSACTION_MODE === "wechat";
   const offline = (t) => t.paymentMode === "wechat";
   const money = (cents) => (cents / 100).toFixed(2);
@@ -119,10 +120,34 @@
     return copy(result);
   }
   function current() {
-    const user = db.users[sessionStorage.getItem(SESSION)] || null;
+    let id = sessionStorage.getItem(SESSION);
+    if (C.AUTH_MODE === "demo") {
+      let remembered;
+      try { remembered = JSON.parse(localStorage.getItem(REMEMBERED_SESSION)); } catch { /* Ignore an invalid demo login record. */ }
+      if (remembered && remembered.expiresAt <= now()) {
+        localStorage.removeItem(REMEMBERED_SESSION);
+        if (id === remembered.userId) { sessionStorage.removeItem(SESSION); id = null; }
+      } else if (remembered && db.users[remembered.userId] && Number.isFinite(remembered.expiresAt)) {
+        if (!id) { id = remembered.userId; sessionStorage.setItem(SESSION, id); }
+        if (id === remembered.userId && remembered.expiresAt <= now() + (LOGIN_DAYS - 1) * DAY)
+          rememberLogin(id);
+      }
+    }
+    const user = db.users[id] || null;
     if (C.AUTH_MODE === "server" && user?.email !== verifiedEmail())
       return null;
     return user;
+  }
+  function rememberLogin(id) {
+    sessionStorage.setItem(SESSION, id);
+    // Demo identities stay independent in existing tabs; new tabs restore the last used identity.
+    // Online authentication never reads this browser record.
+    if (C.AUTH_MODE === "demo") localStorage.setItem(REMEMBERED_SESSION,
+      JSON.stringify({ userId: id, expiresAt: now() + LOGIN_DAYS * DAY }));
+  }
+  function logout() {
+    sessionStorage.removeItem(SESSION);
+    if (C.AUTH_MODE === "demo") localStorage.removeItem(REMEMBERED_SESSION);
   }
   function auth(action) {
     const u = current();
@@ -443,7 +468,7 @@
       }
       return { user: u, isNew };
     });
-    sessionStorage.setItem(SESSION, result.user.id);
+    rememberLogin(result.user.id);
     return result;
   }
   function updateProfile(f) {
@@ -1326,7 +1351,7 @@
     sendCode,
     login,
     loginVerified,
-    logout: () => sessionStorage.removeItem(SESSION),
+    logout,
     updateProfile,
     recharge,
     withdraw,
@@ -1457,7 +1482,7 @@
       load();
       if (!C.DEMO_MODE || C.AUTH_MODE !== "demo" || !db.users[id])
         fail("无法切换演示身份");
-      sessionStorage.setItem(SESSION, id);
+      rememberLogin(id);
     },
     exportMine: () => {
       load();
@@ -1477,7 +1502,7 @@
     resetAll: () => {
       if (!C.DEMO_MODE || C.AUTH_MODE !== "demo") fail("仅演示模式支持重置");
       localStorage.removeItem(KEY);
-      sessionStorage.removeItem(SESSION);
+      logout();
     },
     revision: () => {
       load();
