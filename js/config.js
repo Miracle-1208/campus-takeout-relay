@@ -1,8 +1,8 @@
-// 简化发布按人民币报价、双方微信联系；其余页面与历史积分单保留原规则。
+// 非积分版：按人民币报价、双方微信联系；历史积分数据封存，恢复前不开放。
 (function () {
 const config = {
   BRAND: "懒了蛙",
-  TRANSACTION_MODE: "points", // 仅保留历史页面模式；simple 新任务始终用元，不锁积分。
+  TRANSACTION_MODE: "wechat", // 前后端共用；积分功能仅在显式恢复 points 模式后启用。
   DEMO_MODE: true,
   AUTH_MODE: "unconfigured", // Node 服务通过 runtime-config.js 改为真实邮件验证。
   SIGNUP_BONUS: 50,

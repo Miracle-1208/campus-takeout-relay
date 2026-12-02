@@ -54,7 +54,7 @@
   const blocked = () => { throw new Error("请通过服务器验证邮箱；线上不能切换身份或重置数据"); };
   const S = {
     KEY: null, refresh, logout: clear, me: () => copy(state.user),
-    total: (u) => u.topup + u.earnings + u.bonus,
+    total: (u) => window.CONFIG.TRANSACTION_MODE === "wechat" ? 0 : u.topup + u.earnings + u.bonus,
     spendable: (u) => S.total(u),
     wallet: () => copy(state.wallet), listTasks: () => copy(state.tasks),
     task: (id) => copy(state.detail?.id === id ? state.detail : state.tasks.find((t) => t.id === id) || null),

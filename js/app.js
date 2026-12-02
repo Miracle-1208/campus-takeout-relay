@@ -267,7 +267,7 @@
     ${byCode ? `<label class="entry-field"><span>校园邮箱</span><input name="email" type="email" required placeholder="你的邮箱 @pku.edu.cn" autocomplete="email" value="${reset ? esc(A.email) : ""}"></label>` : '<label class="entry-field"><span>账号名</span><input name="account" type="text" required maxlength="100" placeholder="输入账号名，也支持校园邮箱" autocomplete="username" autocapitalize="none" spellcheck="false"></label>'}
     ${byCode ? `
     <div class="entry-field"><label for="login-code">验证码</label><div class="entry-code"><input id="login-code" name="code" inputmode="numeric" maxlength="6" required placeholder="6 位验证码" autocomplete="one-time-code"><button type="button" data-act="send-code">获取验证码</button></div></div>
-    ${reset ? "" : '<details class="entry-invite"><summary>有邀请码？</summary><label class="entry-field"><span class="sr-only">邀请码</span><input name="invite" maxlength="6" placeholder="邀请码（选填）"></label></details>'}
+    ${reset || trial ? "" : '<details class="entry-invite"><summary>有邀请码？</summary><label class="entry-field"><span class="sr-only">邀请码</span><input name="invite" maxlength="6" placeholder="邀请码（选填）"></label></details>'}
     <button class="entry-primary" type="submit">${reset ? "验证邮箱，找回账号" : "登录 / 注册"}</button>${reset ? '<p class="entry-form-note">验证邮箱后可查看账号名，也可重新设置密码。</p>' : ""}` : `
     <label class="entry-field"><span>密码</span><input name="password" type="password" required maxlength="128" autocomplete="current-password" placeholder="输入你设置的密码"></label>
     <button class="entry-primary" type="submit">登录</button>
@@ -598,10 +598,10 @@
           ${select("floor", "楼层", { "": "请选择", ...Object.fromEntries(Array.from({ length: C.MAX_FLOOR }, (_, i) => [i + 1, i + 1 + " 层"])) }, u.floor)}</div>
         <div data-gender ${u.building === "35楼" ? "" : "hidden"}>${select("gender", "35楼门禁匹配", { "": "请选择性别", 男: "男", 女: "女" }, u.gender)}</div>
         ${checkbox("accessConfirmed", "我确认符合所在宿舍区域的出入要求，不借接单进入受限区域", u.accessConfirmed)}
-        ${wechatFields(u, true)}<p class="note">保存后会在下次发单、接单时预填；已有订单保留当时填写的微信信息。</p>
+        ${wechatFields(u, true)}<p class="note">可选填个人微信信息。发布任务时，请在任务说明或图片中写清联系方式。</p>
         <button class="btn">保存资料</button>
       </form><h3 class="sub">申诉与反馈</h3><form class="form" data-form="appeal"><label>申诉说明<textarea name="detail" maxlength="800" required placeholder="说明需要复核的情况"></textarea></label><button class="btn ghost">提交人工复核</button></form>
-      </div><div class="col"><div class="panel"><h3>通过微信付跑腿费</h3><p>发单时填写人民币金额，接单后可查看对方微信号或收款码。收餐后支付，接单者核实到账后确认。</p><p class="note">网站仅记录订单和双方的付款确认，不代收、托管或自动退还费用。</p></div>
+      </div><div class="col"><div class="panel"><h3>通过微信付跑腿费</h3><p>发单时填写跑腿费（元），在任务说明或图片中留下联系方式。接单后通过微信联系，收餐后付款，接单者核实到账后确认。</p><p class="note">网站仅记录订单和双方的付款确认，不代收、托管或自动退还费用。</p></div>
       <h3 class="sub">异常、投诉与申诉记录</h3><div class="panel">${S.cases().map(caseSummary).join("") || '<p class="muted">暂无记录</p>'}</div>
       <div class="demo"><h3>${A.real ? "数据与账户" : "演示工具"}</h3><p class="note">${A.real ? "资料和订单保存在服务器，换设备登录仍可查看。" : "仅用于本地体验，不要使用演示收款信息实际付款。"}</p>
         <div class="row">${!A.real ? button("seed", "加载演示任务与审核员", true) : ""}${button("export", "导出我的记录", true)}${button("logout", "退出登录", true)}${!A.real ? button("reset", "清空新版演示数据", true) : ""}</div>
@@ -673,7 +673,7 @@
       <p class="muted">新发布的任务按人民币报价，由双方直接加微信联系和付款，网站不代收费用。</p>
       <h3>发布任务</h3>
       <p>选择需要的帮助、填写跑腿费，再在任务说明中写清配送范围、联系方式和取餐信息，也可以上传图片。请勿使用 wxid 开头的微信号。说明和图片接单后可见。</p>
-      ${trial ? "<h3>微信联系与付款</h3><p>发单和接单时，至少填写自己的微信号或上传自己的微信收款码。匹配后仅向本段交易对方展示；收款码不应放在公开备注。收餐后通过微信付款，接单者核实到账后确认。网站中的付款状态仅为双方记录。</p>" : ""}
+      ${trial ? "<h3>微信联系与付款</h3><p>发布者在任务说明或图片中留下联系方式，接单者接单后查看并联系对方。收餐后通过微信付款，接单者核实到账后确认。网站中的付款状态仅为双方记录。</p>" : ""}
       <h3>接单与送达</h3>
       <p>取餐时核对商家、袋数和取餐码。送达后，由收餐人或指定代收人确认完成。送上楼仅限符合门禁要求的同楼同层同学接单。</p>
       <h3>两步接力</h3>

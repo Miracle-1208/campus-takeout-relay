@@ -11,6 +11,7 @@
     "test:password-browser": "node tests/browser.password.cjs",
     "test:trial-browser": "node tests/browser.trial.cjs",
     "test:publish-browser": "node tests/browser.publish.cjs",
+    "test:no-points-browser": "node tests/browser.no-points.cjs",
     "test:session-browser": "node tests/browser.session.cjs",
     "preview": "node scripts/preview.cjs",
     "test:browser": "node tests/browser.smoke.cjs",
