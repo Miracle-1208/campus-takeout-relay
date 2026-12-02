@@ -53,8 +53,10 @@
     const on = { 1: [1, 0, 1], 2: [1, 1, 0], 3: [0, 1, 1] }[type];
     return `<div class="route ${size}" aria-label="${C.TASK_TYPES[type].name}">${["取餐点", "楼下", "门口"].map((l, i) => `${i ? `<i class="seg ${type === 1 || (type === 2 && i === 1) || (type === 3 && i === 2) ? "on" : ""}"></i>` : ""}<span class="st ${on[i] ? "on" : ""}"><b></b><em>${l}</em></span>`).join("")}</div>`;
   };
+  const simpleDestination = (t) => t.building && t.deliveryLocation
+    ? `${esc(t.building)} · ${esc(t.deliveryLocation)}` : "配送范围见任务说明";
   const where = (t) =>
-    t.simple ? `${C.SERVICES[t.service]} · 配送范围见任务说明` : `${esc(t.pickup)} → ${esc(t.building)} · ${t.type === 2 ? "楼下" : t.floor + " 层"}`;
+    t.simple ? `${C.SERVICES[t.service]} · ${simpleDestination(t)}` : `${esc(t.pickup)} → ${esc(t.building)} · ${t.type === 2 ? "楼下" : t.floor + " 层"}`;
   const fileField = (name, label) =>
     `<label>${label}<input type="file" name="${name}" accept="image/*"></label>`;
   function wechatFields(u, optional = false) {
@@ -248,7 +250,7 @@
             .slice(0, 4)
             .map(
               (t) =>
-                `<a class="home-task" href="#/task/${t.id}"><span class="home-task-icon">${serviceIcon(t.service === "up" || t.type === 3 ? "up" : t.service)}</span><div class="home-task-main"><span class="home-task-label">${C.SERVICES[t.service]}${t.step ? " · 接力第 " + t.step + " 段" : ""}</span><h3>${t.simple ? "配送范围见任务说明" : `${esc(t.pickup)} <span class="route-arrow">→</span> <span class="home-destination">${esc(t.building)} · ${t.type === 2 ? "楼下" : t.floor + " 层"}</span>`}</h3><p>${t.simple ? "接单后查看图文信息 · 微信联系" : `${C.TASK_TYPES[t.type].short} · ${t.limitMin} 分钟内${C.TASK_TYPES[t.type].sameFloor ? " · 限同楼同层" : ""}`}</p></div><div class="home-task-reward"><strong>${offline(t) ? money(t.reward) : t.reward}</strong><span>${offline(t) ? "元" : "测试积分"}</span><small>查看任务 ${arrow}</small></div></a>`,
+                `<a class="home-task" href="#/task/${t.id}"><span class="home-task-icon">${serviceIcon(t.service === "up" || t.type === 3 ? "up" : t.service)}</span><div class="home-task-main"><span class="home-task-label">${C.SERVICES[t.service]}${t.step ? " · 接力第 " + t.step + " 段" : ""}</span><h3>${t.simple ? simpleDestination(t) : `${esc(t.pickup)} <span class="route-arrow">→</span> <span class="home-destination">${esc(t.building)} · ${t.type === 2 ? "楼下" : t.floor + " 层"}</span>`}</h3><p>${t.simple ? "接单后查看图文信息 · 微信联系" : `${C.TASK_TYPES[t.type].short} · ${t.limitMin} 分钟内${C.TASK_TYPES[t.type].sameFloor ? " · 限同楼同层" : ""}`}</p></div><div class="home-task-reward"><strong>${offline(t) ? money(t.reward) : t.reward}</strong><span>${offline(t) ? "元" : "测试积分"}</span><small>查看任务 ${arrow}</small></div></a>`,
             )
             .join("") ||
           `<div class="home-empty"><h3>暂无任务</h3><a href="#/publish">发布任务 ${arrow}</a></div>`
@@ -304,7 +306,7 @@
       tasks = tasks.filter((t) => t.service === filter);
     const words = taskQuery.trim().toLowerCase().split(/\s+/).filter(Boolean);
     if (words.length) tasks = tasks.filter(t => {
-      const text = [t.pickup, t.building, C.SERVICES[t.service], t.simple ? "" : C.TASK_TYPES[t.type].short, t.note, t.shortId].join(" ").toLowerCase();
+      const text = [t.pickup, t.building, t.deliveryLocation, C.SERVICES[t.service], t.simple ? "" : C.TASK_TYPES[t.type].short, t.note, t.shortId].join(" ").toLowerCase();
       return words.every(word => text.includes(word));
     });
     const sort = taskSort === "near" && !u?.building ? "latest" : taskSort;
@@ -315,7 +317,7 @@
       const rank = t => t.building === u.building ? 0 : onRoute.has(t.building) ? 1 : 2;
       tasks.sort((a, b) => rank(a) - rank(b));
     }
-    return `<section class="page">${u && !u.building ? '<div class="banner">请先填写宿舍楼和楼层。<a href="#/me">完善资料</a></div>' : ""}<div class="head"><div><h2>任务大厅</h2></div><a class="btn" href="#/publish">发布任务</a></div><p class="muted">每人同时最多接 ${C.MAX_ACTIVE_TASKS} 单，接力预约也计入上限。房号、照片和取餐码不在大厅展示。</p><form class="inline" data-form="taskSearch" role="search"><input type="search" name="query" aria-label="搜索悬赏" placeholder="搜取餐点、宿舍楼、任务编号…" maxlength="100" value="${esc(taskQuery)}"><button class="btn">搜索</button></form>${select("taskSort", "悬赏排序", { ...(u?.building ? {near:"顺路优先（同楼、配送途经楼）"} : {}), latest:"最新发布", high:"跑腿费从高到低", low:"跑腿费从低到高" }, sort)}<div class="chips">${Object.entries(
+    return `<section class="page">${u && !u.building ? '<div class="banner">请先填写宿舍楼和楼层。<a href="#/me">完善资料</a></div>' : ""}<div class="head"><div><h2>任务大厅</h2></div><a class="btn" href="#/publish">发布任务</a></div><p class="muted">每人同时最多接 ${C.MAX_ACTIVE_TASKS} 单，接力预约也计入上限。照片和取餐码不在大厅展示。</p><form class="inline" data-form="taskSearch" role="search"><input type="search" name="query" aria-label="搜索悬赏" placeholder="搜取餐点、楼栋、送达位置、任务编号…" maxlength="100" value="${esc(taskQuery)}"><button class="btn">搜索</button></form>${select("taskSort", "悬赏排序", { ...(u?.building ? {near:"顺路优先（同楼、配送途经楼）"} : {}), latest:"最新发布", high:"跑腿费从高到低", low:"跑腿费从低到高" }, sort)}<div class="chips">${Object.entries(
       {
         all: "全部",
         ...(u ? { can: "我能接的" } : {}),
@@ -347,6 +349,14 @@
     <form class="form" data-form="publish">
       ${select("service", "需要什么帮助", C.SERVICES, "takeout")}
       ${input("reward", "跑腿费（单位：元）", "", 'type="number" inputmode="decimal" min="0.01" max="1000" step="0.01" placeholder="填写跑腿费" required')}
+      <fieldset class="destination-fields"><legend>送到哪里</legend>
+        <div class="grid2">
+          ${input("building", "哪栋楼", "", `maxlength="${C.MAX_TASK_DESTINATION}" placeholder="例如：32楼、45甲楼" required`)}
+          ${select("deliveryLocation", "送达位置", { ...Object.fromEntries(C.DELIVERY_LOCATIONS.map(x => [x, x])), custom: "手动输入" }, "楼下", 'required aria-label="送达位置"')}
+        </div>
+        <label data-custom-location hidden>具体位置<input name="customLocation" maxlength="${C.MAX_TASK_DESTINATION}" placeholder="例如：东侧大厅、7楼电梯口" disabled></label>
+        <p class="note">楼栋和送达位置会显示在任务大厅。</p>
+      </fieldset>
       <div class="task-composer">
         <label for="task-details" class="composer-label">任务说明</label>
         <textarea id="task-details" name="details" rows="7" maxlength="${C.MAX_TASK_DETAILS}" placeholder="${taskDetailsHint}" aria-describedby="task-details-note"></textarea>
@@ -360,6 +370,10 @@
   function syncPublish() {
     const f = $('form[data-form="publish"]');
     if (!f) return;
+    const customLocation = f.elements.deliveryLocation.value === "custom";
+    $('[data-custom-location]', f).hidden = !customLocation;
+    f.elements.customLocation.disabled = !customLocation;
+    f.elements.customLocation.required = customLocation;
     const state = uploadState(f);
     f.querySelector('[type="submit"]').disabled = state.loading;
     f.elements.images.disabled = state.loading || state.images.length >= C.MAX_TASK_IMAGES;
@@ -959,7 +973,9 @@
       const details = f.elements.details.value.trim();
       if (!details && !state.images.length) throw new Error("请填写任务说明或上传取餐图片");
       const t = await S.publish({ simple: true, service: f.elements.service.value,
-        reward: f.elements.reward.value, details, images: state.images });
+        reward: f.elements.reward.value, building: f.elements.building.value,
+        deliveryLocation: f.elements.deliveryLocation.value, customLocation: f.elements.customLocation.value,
+        details, images: state.images });
       toast("任务已发布，等待接单");
       go("#/task/" + t.id);
     },
