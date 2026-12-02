@@ -1759,3 +1759,17 @@ dd {
     padding: 16px;
   }
 }
+:root { --wechat-green: #28734b; }
+.trial-label { font-size: .875rem; color: var(--wechat-green); white-space: nowrap; }
+.wechat-fields { min-width: 0; margin: 1rem 0; padding: 1rem; border: 1px solid #b4c5ad; border-radius: 12px; }
+.wechat-fields legend { padding: 0 .4rem; font-size: 1rem; font-weight: 600; }
+.wechat-fields label { margin-bottom: .85rem; }
+.wechat-qr { display: block; width: min(100%, 280px); height: auto; margin: 1rem auto; padding: .5rem; background: white; border-radius: 8px; }
+.wechat-code { margin: 1rem 0; }
+.wechat-code figcaption { font-size: .875rem; line-height: 1.6; margin-bottom: .75rem; }
+.wechat-id { overflow-wrap: anywhere; }
+.wechat-id strong { user-select: all; }
+.wechat-panel h4 { margin: 1rem 0 .5rem; }
+.chat-form .btn { flex-shrink: 0; white-space: nowrap; }
+.payment-state { margin-top: 1rem; padding-top: 1rem; border-top: 1px dashed #b4c5ad; }
+@media (max-width: 700px) { .trial-label { display: none; } }

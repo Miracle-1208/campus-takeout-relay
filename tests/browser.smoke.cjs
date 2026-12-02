@@ -50,32 +50,17 @@ const sample = {
   }
   async function publish(extra = {}) {
     await page.goto(base + "#/publish");
-    const f = page.locator("form[data-form=publish]");
-    if (extra.service)
-      await f.locator("[name=service]").selectOption(extra.service);
-    if (extra.relay) {
-      await f.locator("[name=mode]").selectOption("twostep");
-      await f.locator("[name=room]").fill("312");
-      await f.locator("[name=handoffPlace]").fill("45甲楼允许交接的值班台旁");
-      await f
-        .locator("[name=handoffTime]")
-        .fill("双方在聊天中确认，预计 20 分钟后");
-    }
-    await f
-      .locator("[name=pickup]")
-      .fill(extra.service ? "农园食堂" : "南门外卖柜");
-    await f
-      .locator("[name=merchant]")
-      .fill(extra.service ? "农园测试窗口，一份盖饭" : "测试餐厅");
-    if (!extra.service) {
-      await f.locator("[name=ready]").check();
-      await f.locator("[name=locker]").fill("A06");
-    }
-    await f.getByText("补充取餐信息", { exact: true }).click();
-    await f.locator("[name=credential]:enabled").fill("PRIVATE-CODE-4381");
-    if (extra.service === "canteen_buy")
-      await f.locator("[name=mealBudget]").fill("120");
-    await f.getByRole("button", { name: "确认约定，发布任务" }).click();
+    await page.locator("form[data-form=publish]").waitFor();
+    // Historical fixtures keep exercising legacy fulfillment; the new form has
+    // its own end-to-end coverage in browser.publish.cjs.
+    const id = await page.evaluate(extra => Store.publish({
+      service: extra.service || "takeout", type: 2, mode: extra.relay ? "twostep" : "single",
+      pickup: extra.service ? "农园食堂" : "南门外卖柜", merchant: "测试餐厅", room: "312",
+      bags: 1, ready: true, locker: "A06", credential: "PRIVATE-CODE-4381",
+      reward: 20, reward1: 20, reward2: 10, mealBudget: 120, limitMin: 30, waitMin: 0,
+      handoff: "in_person", handoffPlace: "45甲楼允许交接的值班台旁", handoffTime: "双方在聊天中确认",
+    }).id, extra);
+    await page.goto(base + "#/task/" + id);
     await page.waitForURL(/#\/task\//);
     await status("待接单");
     return page.url();
@@ -140,14 +125,14 @@ const sample = {
       await page.locator("[name=service]").inputValue(),
       "canteen_buy",
     );
-    assert.equal(await page.locator("[name=pickup]").inputValue(), "农园食堂");
+    assert.equal(await page.locator("[name=details]").count(), 1);
     await page.goto(base + "#/");
     await page.getByRole("link", { name: "帮我送上楼", exact: true }).click();
-    assert.equal(await page.locator("[name=type]").inputValue(), "3");
+    assert.equal(await page.locator("[name=service]").inputValue(), "up");
     await page.goto(base + "#/");
     await page.getByRole("link", { name: "帮我取外卖", exact: true }).click();
     assert.equal(await page.locator("[name=service]").inputValue(), "takeout");
-    assert.equal(await page.locator("[name=type]").inputValue(), "2");
+    assert.equal(await page.locator("[name=type]").count(), 0);
     await page.goto(base + "#/me");
     const recharge = page.locator("form[data-form=recharge]");
     await recharge.locator("input").fill("100");

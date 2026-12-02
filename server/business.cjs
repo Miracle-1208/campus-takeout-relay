@@ -5,7 +5,8 @@ const { AuthError } = require("./auth.cjs");
 
 const actions = {
   updateProfile: ["object"], recharge: ["number"], withdraw: ["number"], refundTopup: ["number"],
-  publish: ["object"], accept: ["string"], pickup: ["string", "object"],
+  publish: ["object"], accept: ["string", "object?"], pickup: ["string", "object"],
+  markWechatPaid: ["string"], confirmWechatReceived: ["string"],
   startDelivery: ["string"], notifyArrival: ["string"], arrive: ["string"],
   deliver: ["string", "object", "boolean?"], confirm: ["string"], cancel: ["string"], downstairs: ["string"],
   abandon: ["string"], increaseBudget: ["string", "number"], propose: ["string", "number", "number"],
@@ -26,8 +27,8 @@ function validateAction(action, args) {
   })) throw new AuthError(400, "INVALID_ARGUMENTS", "操作参数不正确");
 }
 
-function createBusinessService({ database, adminEmails = [], clock = Date.now }) {
-  const config = { ...defaults, AUTH_MODE: "server", RETENTION_DAYS: 0 };
+function createBusinessService({ database, adminEmails = [], clock = Date.now, transactionMode = defaults.TRANSACTION_MODE }) {
+  const config = { ...defaults, TRANSACTION_MODE: transactionMode, AUTH_MODE: "server", RETENTION_DAYS: 0 };
   function run(email, write, fn) {
     return database.transaction(() => {
       const before = database.readState();
@@ -74,6 +75,7 @@ function createBusinessService({ database, adminEmails = [], clock = Date.now })
     };
   }
   return {
+    transactionMode: config.TRANSACTION_MODE,
     register(email, invite) {
       return run(email, true, (S) => S.loginVerified(email, invite));
     },

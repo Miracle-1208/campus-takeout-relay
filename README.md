@@ -1,26 +1,30 @@
-# 懒了蛙 · 校园帮取与食堂配送
+# 懒了蛙 · 简化任务发布
 
 [打开懒了蛙正式站](https://lazyfrog.cn/)
 
-`production` 分支收录正式站的前端和 Node.js 后端。当前发布版本为 `20261129T234415Z`，各部署文件的 SHA-256 见 [发布清单](release-manifest.json)。
+三个任务入口（外卖帮取、食堂带饭、楼内帮送）共用简化发布表单：选择需要的帮助、填写跑腿费（元），再用一个大框填写配送范围、联系方式、取餐信息和备注，或上传图片。文字和图片至少一种，支持最多六张图片的预览和删除。新任务不冻结或扣除积分，双方直接加微信协商交接、付款。
+
+图文说明存入服务器，仅发布者和当前接单者在任务详情查看；退出、取消或配送结束后撤销接单者的凭证查看权限。首页、任务大厅、我的任务、消息和个人页保留原有结构，旧积分订单继续按原规则处理。本地修改和生成部署包不代表正式站已经更新。详见 [发布与兼容说明](docs/试用版说明.md)。
 
 ## 本地运行
 
 安装 Node.js 24 或更新版本，在终端运行以下命令。
 
 ```bash
-git clone --branch production https://github.com/Miracle-1208/campus-takeout-relay.git lazyfrog-production
-cd lazyfrog-production
 npm ci
 npm start
 ```
 
-打开 `http://127.0.0.1:8787/`。前端在 `index.html`、`js/` 和 `css/`，服务端入口是 [server/index.cjs](server/index.cjs)。订单、会话和积分流水保存在服务器的 SQLite 数据库中。默认数据目录为项目旁的 `lanlewa-data/`。
+打开 `http://127.0.0.1:8787/`。前端在 `index.html`、`js/` 和 `css/`，服务端入口是 [server/index.cjs](server/index.cjs)。订单、微信资料、会话和付款确认保存在服务器 SQLite 数据库中。独立试用环境请通过 `DATA_DIR` 指向单独的数据目录；未设置时默认使用项目旁的 `lanlewa-data/`。
 
 要在本地测试北大邮箱收码，请将 [.env.example](.env.example) 复制为 `.env`，填写自己的 `QQ_SENDER` 和 `QQ_SMTP_AUTH_CODE`，重启服务。可用 `npm run mail:check` 检查发信连接。
 
+只体验界面可运行 `npm run preview`，访问 `http://127.0.0.1:8788/`。该模式使用浏览器演示数据，验证码显示在页面，不发送邮件；可在“我的”加载演示任务并切换身份。预览服务器只提供公开页面资源。正式试用需运行上面的 Node 服务，不使用这个演示服务器。
+
 ## 验证与发布
 
-- `npm test` 检查业务规则、登录、邮件处理和数据持久化。
+- `npm test` 检查试用业务、历史订单兼容、登录、邮件处理和数据持久化。
+- `npm run test:publish-browser` 验证三个入口、图文发布、手机和电脑布局、跨设备查看、重启恢复及不扣积分。
+- `npm run test:trial-browser` 保留旧微信订单的收款码、配送和付款确认回归测试。
 - `node scripts/package-release.cjs` 生成带校验清单的发布包。
 - Linux 服务配置、环境变量示例和备份操作见 [部署说明](deploy/README.md)。正式站使用 Nginx 提供 HTTPS，部署目录也包含供其他环境使用的 Caddy 配置示例。

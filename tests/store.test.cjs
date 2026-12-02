@@ -32,7 +32,10 @@ function environment(shared = new Map()) {
     sessionStorage: storage(new Map()),
     Date: Clock,
   });
-  sources.forEach((s) => vm.runInContext(s, context));
+  sources.forEach((s, i) => {
+    vm.runInContext(s, context);
+    if (i === 1) vm.runInContext('window.CONFIG.TRANSACTION_MODE = "points"', context);
+  });
   return {
     S: context.window.Store,
     shared,

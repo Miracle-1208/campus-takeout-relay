@@ -12,7 +12,8 @@ const server = http.createServer(async (req, res) => {
   if (!allowed.has(file)) { res.writeHead(404); res.end(); return; }
   try {
     res.setHeader("Content-Type", file.endsWith(".html") ? "text/html; charset=utf-8" : file.endsWith(".css") ? "text/css" : file.endsWith(".woff2") ? "font/woff2" : "text/javascript");
-    res.end(await fs.readFile(path.join(root, file)));
+    const content = await fs.readFile(path.join(root, file));
+    res.end(file === "/js/runtime-config.js" ? content + '\nwindow.CONFIG.TRANSACTION_MODE = "points";' : content);
   } catch { res.writeHead(500); res.end(); }
 });
 server.listen(0, "127.0.0.1", () => {

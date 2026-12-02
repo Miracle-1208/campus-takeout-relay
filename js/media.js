@@ -1,14 +1,16 @@
 // 本地相机和压缩水印。时间明确标为本机时间，不能替代服务端可信取证。
 (function () {
   let closeActive = null;
-  function draw(source, width, height, info, sourceKind) {
-    const scale = Math.min(1, 900 / Math.max(width, height));
+  function draw(source, width, height, info, sourceKind, options = {}) {
+    const scale = Math.min(1, (options.maxEdge || 900) / Math.max(width, height));
     const canvas = document.createElement("canvas");
     canvas.width = Math.max(320, Math.round(width * scale));
     canvas.height =
       Math.round((height * canvas.width) / width) + (info ? 92 : 0);
     const ctx = canvas.getContext("2d");
     const pictureHeight = canvas.height - (info ? 92 : 0);
+    ctx.fillStyle = "#fff";
+    ctx.fillRect(0, 0, canvas.width, pictureHeight);
     ctx.drawImage(source, 0, 0, canvas.width, pictureHeight);
     if (info) {
       ctx.fillStyle = "#18211D";
@@ -33,12 +35,15 @@
         pictureHeight + 76,
       );
     }
-    let data = canvas.toDataURL("image/jpeg", 0.72);
-    if (data.length > 700000) data = canvas.toDataURL("image/jpeg", 0.48);
-    if (data.length > 700000) throw new Error("图片较大，请选择更小的照片");
+    const maxLength = options.maxLength || 700000;
+    let data = canvas.toDataURL("image/jpeg", options.quality || 0.72);
+    if (data.length > maxLength) data = canvas.toDataURL("image/jpeg", 0.48);
+    if (data.length > maxLength && options.maxLength && Math.max(width, height) * scale > 900)
+      return draw(source, width, height, info, sourceKind, { ...options, maxEdge: Math.max(900, Math.floor(Math.max(width, height) * scale * 0.75)) });
+    if (data.length > maxLength) throw new Error("图片较大，请选择更小的照片");
     return { data, source: sourceKind };
   }
-  async function fromFile(file, info) {
+  async function fromFile(file, info, options) {
     if (!file) return null;
     if (!file.type.startsWith("image/") || file.size > 20 * 1024 * 1024)
       throw new Error("请选择 20 MB 以内的图片");
@@ -53,12 +58,35 @@
         image.naturalHeight,
         info,
         "upload",
+        options,
       );
     } catch (e) {
       throw new Error("图片无法读取：" + e.message);
     } finally {
       URL.revokeObjectURL(url);
     }
+  }
+  async function fromQrFile(file) {
+    if (!file) return undefined;
+    if (!["image/png", "image/jpeg", "image/webp"].includes(file.type) || file.size > 10 * 1024 * 1024)
+      throw new Error("收款码请选择 10 MB 以内的 PNG、JPG 或 WebP 图片");
+    const image = new Image(), url = URL.createObjectURL(file);
+    try {
+      image.src = url;
+      await image.decode();
+      const scale = Math.min(1, 1200 / Math.max(image.naturalWidth, image.naturalHeight));
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
+      canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
+      const context = canvas.getContext("2d");
+      context.fillStyle = "#fff";
+      context.fillRect(0, 0, canvas.width, canvas.height);
+      context.imageSmoothingEnabled = false;
+      context.drawImage(image, 0, 0, canvas.width, canvas.height);
+      const data = canvas.toDataURL("image/png");
+      if (data.length > 700000) throw new Error("图片较大，请裁剪为清晰完整的收款码后再上传");
+      return { data, source: "upload" };
+    } finally { URL.revokeObjectURL(url); }
   }
   function capture(id, stage) {
     if (closeActive) closeActive();
@@ -145,6 +173,7 @@
   }
   window.Media = {
     fromFile,
+    fromQrFile,
     capture,
     close: () => closeActive?.(),
     busy: () => !!closeActive,
