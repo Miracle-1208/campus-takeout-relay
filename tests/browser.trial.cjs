@@ -1,3 +1,4 @@
+const { visit, reload } = require("./browser.helpers.cjs");
 // Two isolated browsers, real HTTP API and SQLite; fake email delivery, no transfers.
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
@@ -32,7 +33,7 @@ const output = path.join(root, ".test-output", "trial");
     await closed; database.close(); server = null; database = null;
   }
   async function login(page, email, nickname, wx = "") {
-    await page.goto(origin + "/#/login/code");
+    await visit(page, origin + "/#/login/code");
     await page.getByLabel("校园邮箱", { exact: true }).fill(email);
     await page.getByRole("button", { name: "获取验证码", exact: true }).click();
     await page.getByText("验证码邮件已提交发送，请查看收件箱或垃圾邮件", { exact: true }).waitFor();
@@ -71,7 +72,7 @@ const output = path.join(root, ".test-output", "trial");
     await login(pub, "trialpub@pku.edu.cn", "发布同学", "publisher_wx");
     await noPoints(pub); await noOverflow(pub);
     await login(runner, "trialrunner@pku.edu.cn", "接单同学");
-    await pub.goto(origin + "/#/publish");
+    await visit(pub, origin + "/#/publish");
     await pub.locator('form[data-form="publish"]').waitFor();
     await noPoints(pub); await noOverflow(pub);
     await screenshot(pub, "publish-mobile.png");
@@ -81,13 +82,13 @@ const output = path.join(root, ".test-output", "trial");
       service: "takeout", type: 2, mode: "single", pickup: "南门外卖柜", locker: "A06",
       ready: true, reward: "2.35", limitMin: 30, waitMin: 0, wechatId: "publisher_wx",
     })).id);
-    await pub.goto(origin + "/#/task/" + legacyId);
+    await visit(pub, origin + "/#/task/" + legacyId);
     await pub.waitForURL(/#\/task\//);
     const url = pub.url(), id = url.split("/").at(-1);
-    await runner.goto(origin + "/#/tasks");
+    await visit(runner, origin + "/#/tasks");
     await runner.getByText("¥2.35", { exact: true }).waitFor();
     assert.doesNotMatch(await runner.locator("#view").innerText(), /publisher_wx/);
-    await runner.goto(url);
+    await visit(runner, url);
     const accept = runner.locator('form[data-form="accept"]');
     await accept.getByRole("button", { name: "填写完成，接下这一段" }).click();
     await runner.getByText("请填写自己的微信号或上传微信收款码，至少一项", { exact: true }).waitFor();
@@ -107,7 +108,7 @@ const output = path.join(root, ".test-output", "trial");
 
     // Receipt remains available after a real server restart; QR stored in the DB, not localStorage.
     await stop(); await start();
-    await pub.reload(); await runner.reload();
+    await reload(pub); await reload(runner);
     await pub.getByAltText("接单同学的微信收款码").waitFor();
     const pickup = runner.locator('form[data-form="pickup"]');
     for (const name of ["merchantChecked", "bagsChecked", "orderChecked"]) await pickup.locator('[name="' + name + '"]').check();
@@ -120,9 +121,9 @@ const output = path.join(root, ".test-output", "trial");
     await pub.getByText("待通过微信付款", { exact: true }).waitFor();
     await pub.getByAltText("接单同学的微信收款码").waitFor();
     await pub.getByRole("button", { name: "我已在微信付款", exact: true }).click();
-    await pub.goto(origin + "/#/mine");
+    await visit(pub, origin + "/#/mine");
     await pub.getByText("待确认收款", { exact: true }).waitFor();
-    await pub.goto(url);
+    await visit(pub, url);
     await runner.getByText("发布者已标记付款，待接单者确认到账", { exact: true }).waitFor();
     await screenshot(runner, "payment-mobile.png");
     await runner.getByRole("button", { name: "我已确认微信到账", exact: true }).click();
@@ -133,11 +134,11 @@ const output = path.join(root, ".test-output", "trial");
     assert.equal(await pub.evaluate(id => Store.task(id).payment.amount, id), 235);
 
     // Retained profile QR survives a profile save with no new file and pre-fills the next transaction.
-    await runner.goto(origin + "/#/me");
+    await visit(runner, origin + "/#/me");
     await runner.getByText("查看已保存的收款码", { exact: true }).waitFor();
     await runner.getByRole("button", { name: "保存资料", exact: true }).click();
     await runner.getByText("资料已保存", { exact: true }).waitFor();
-    await runner.reload();
+    await reload(runner);
     await runner.getByText("查看已保存的收款码", { exact: true }).waitFor();
     await noPoints(runner); await noOverflow(runner);
     await screenshot(runner, "profile-mobile.png");
