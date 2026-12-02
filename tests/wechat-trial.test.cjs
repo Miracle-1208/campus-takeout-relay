@@ -11,6 +11,7 @@ const pub = "publisher@pku.edu.cn", runner = "runner@pku.edu.cn", second = "seco
 const outsider = "outsider@pku.edu.cn", admin = "admin@pku.edu.cn";
 const picture = { data: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a3ioAAAAASUVORK5CYII=", source: "upload" };
 const profile = { nickname: "试用同学", building: "45甲楼", floor: 3, accessConfirmed: true };
+const destination = { building: "37楼", deliveryLocation: "6楼" };
 const form = { mode: "single", type: 2, service: "takeout", pickup: "南门外卖柜", room: "312",
   merchant: "餐厅", bags: 1, locker: "A06", credential: "PRIVATE-CODE", ready: true,
   reward: "2.35", limitMin: 30, waitMin: 0, handoff: "in_person", wechatId: "publisher_wx" };
@@ -207,13 +208,13 @@ test("切换试用模式保留历史积分单原单位与余额，新单不引�
   assert.equal(f.view(pub).wallet.available, before);
 });
 
-test("简化发布各类服务只需说明和元报价，不要求资料、旧字段或微信表单，不扣积分", t => {
+test("简化发布各类服务填写目的地、说明和元报价，不要求资料或微信表单，不扣积分", t => {
   const f = fixture(t, "points"), email = "fresh@pku.edu.cn";
   f.business.register(email);
   const before = f.view(email).wallet;
   const ledger = f.view(email).ledger;
   for (const service of ["takeout", "canteen_pickup", "canteen_buy", "up"]) {
-    const order = f.act(email, "publish", { simple: true, service, reward: "2.35",
+    const order = f.act(email, "publish", { simple: true, ...destination, service, reward: "2.35",
       details: "南门取餐，送到37楼6层。微信：contact_123，取餐码 1234。", limitMin: 5, reward1: 999, paymentMode: "points" });
     const task = f.view(email, order.id).detail;
     assert.equal(task.simple, true);
@@ -222,7 +223,8 @@ test("简化发布各类服务只需说明和元报价，不要求资料、旧�
     assert.equal(task.deadline, null);
     assert.equal(task.limitMin, null);
     assert.equal(task.mealBudget, 0);
-    assert.equal(task.building, "");
+    assert.equal(task.building, "37楼");
+    assert.equal(task.deliveryLocation, "6楼");
     assert.deepEqual(task.escrow.labor, { topup: 0, earnings: 0, bonus: 0 });
   }
   assert.deepEqual(f.view(email).wallet, before);
@@ -231,7 +233,7 @@ test("简化发布各类服务只需说明和元报价，不要求资料、旧�
 
 test("简化发布支持纯文字、纯图片、图文；服务端拒绝空内容、超限图片和无效金额", t => {
   const f = fixture(t);
-  const simple = { simple: true, service: "takeout", reward: "0.29", details: "南门到37楼，微信 contact_123" };
+  const simple = { simple: true, ...destination, service: "takeout", reward: "0.29", details: "南门到37楼，微信 contact_123" };
   for (const changes of [{}, { details: "", images: [picture] }, { images: Array(6).fill(picture) }]) {
     const order = f.act(pub, "publish", { ...simple, ...changes });
     const task = f.view(pub, order.id).detail;
@@ -251,7 +253,7 @@ test("简化发布支持纯文字、纯图片、图文；服务端拒绝空内�
 test("简化图文持久化，接单后开放，退出和结束撤权；大厅和无关用户不泄露", t => {
   const f = fixture(t), newcomer = "newrunner@pku.edu.cn";
   f.business.register(newcomer);
-  const body = { simple: true, service: "takeout", reward: "5", details: "PRIVATE-CODE contact_123", images: [picture, picture] };
+  const body = { simple: true, ...destination, service: "takeout", reward: "5", details: "PRIVATE-CODE contact_123", images: [picture, picture] };
   const key = randomUUID();
   const order = f.business.execute(pub, "publish", [body], key);
   assert.deepEqual(f.business.execute(pub, "publish", [body], key), order);
@@ -259,6 +261,8 @@ test("简化图文持久化，接单后开放，退出和结束撤权；大厅�
   f.restart();
   assert.equal(f.view(pub, order.id).detail.private.details, body.details);
   for (const who of [pub, newcomer, outsider, admin]) {
+    assert.equal(f.view(who).tasks[0].building, "37楼");
+    assert.equal(f.view(who).tasks[0].deliveryLocation, "6楼");
     assert.deepEqual(f.view(who).tasks[0].private, {});
     assert.deepEqual(f.view(who).tasks[0].photos, {});
   }
@@ -281,7 +285,7 @@ test("简化图文持久化，接单后开放，退出和结束撤权；大厅�
 
 test("简化食堂代买不被隐藏餐费预算阻挡，完成只记录跑腿费，余额保持不变", t => {
   const f = fixture(t);
-  const order = f.act(pub, "publish", { simple: true, service: "canteen_buy", reward: "3.50", details: "农园买饭送到37楼，餐费微信约定，contact_123" });
+  const order = f.act(pub, "publish", { simple: true, ...destination, service: "canteen_buy", reward: "3.50", details: "农园买饭送到37楼，餐费微信约定，contact_123" });
   f.act(runner, "accept", order.id);
   f.act(runner, "pickup", order.id, { merchantChecked: true, bagsChecked: true, orderChecked: true });
   f.act(runner, "startDelivery", order.id);
@@ -316,7 +320,7 @@ test("真实 HTTP 会话保存大图与收款码及六张简化任务图片，�
   const result = await response.json();
   const state = await (await fetch(origin + "/api/state?task=" + result.result.id, { headers })).json();
   assert.equal(state.detail.wechat.publisher.wechatQr.data.length, 600022);
-  const simple = { action: "publish", args: [{ simple: true, service: "takeout", reward: "2.35", details: "",
+  const simple = { action: "publish", args: [{ simple: true, ...destination, service: "takeout", reward: "2.35", details: "",
     images: Array.from({ length: 6 }, () => ({ data: "data:image/png;base64," + "A".repeat(299000) })) }], requestId: randomUUID() };
   const uploaded = await fetch(origin + "/api/actions", { method: "POST", headers, body: JSON.stringify(simple) });
   assert.equal(uploaded.status, 200);
@@ -324,7 +328,50 @@ test("真实 HTTP 会话保存大图与收款码及六张简化任务图片，�
   const uploadedState = await (await fetch(origin + "/api/state?task=" + uploadedId, { headers })).json();
   assert.equal(uploadedState.detail.photos.attachments.length, 6);
   assert.equal(uploadedState.detail.photos.attachments[5].data.length, 299022);
+  assert.equal(uploadedState.detail.building, "37楼");
+  assert.equal(uploadedState.detail.deliveryLocation, "6楼");
   const hostile = await fetch(origin + "/api/actions", { method: "POST", headers: { ...headers, Origin: "https://wrong.test" }, body: JSON.stringify(body) });
   assert.equal(hostile.status, 403);
   assert.equal((await fetch(origin + "/api/actions", { method: "POST", headers: { "Content-Type": "application/json", Origin: origin }, body: JSON.stringify(body) })).status, 401);
+});
+
+test("送达位置支持楼下、1至6楼和手动填写，楼栋可自由输入，空值和无效选项不会创建任务", t => {
+  const f = fixture(t);
+  const body = { simple: true, service: "takeout", reward: "2", details: "南门取餐，微信 contact_123", building: " 32 " };
+  for (const deliveryLocation of ["楼下", "1楼", "2楼", "3楼", "4楼", "5楼", "6楼"]) {
+    const task = f.view(pub, f.act(pub, "publish", { ...body, deliveryLocation, customLocation: "不应覆盖选定楼层" }).id).detail;
+    assert.equal(task.building, "32楼");
+    assert.equal(task.deliveryLocation, deliveryLocation);
+  }
+  const custom = f.act(pub, "publish", { ...body, building: "研究生公寓北楼", deliveryLocation: "custom", customLocation: " 7楼东侧电梯口 " });
+  assert.equal(f.view(outsider, custom.id).detail.building, "研究生公寓北楼");
+  assert.equal(f.view(outsider, custom.id).detail.deliveryLocation, "7楼东侧电梯口");
+  const before = f.view(pub).tasks.length;
+  for (const changes of [
+    { building: "" }, { building: " " }, { building: undefined }, { building: {} }, { building: "楼".repeat(61) },
+    { building: "32楼\n33楼" }, { deliveryLocation: "" }, { deliveryLocation: undefined }, { deliveryLocation: "7楼" },
+    { deliveryLocation: "custom", customLocation: " " }, { deliveryLocation: "custom" },
+    { deliveryLocation: "custom", customLocation: "位".repeat(61) }, { deliveryLocation: "custom", customLocation: "一楼\n二楼" },
+  ]) assert.throws(() => f.act(pub, "publish", { ...body, deliveryLocation: "楼下", ...changes }));
+  assert.equal(f.view(pub).tasks.length, before);
+});
+
+test("旧的简化任务没有目的地字段时仍可读取和履约，不从私人说明补出公开地址", t => {
+  const f = fixture(t);
+  const order = f.act(pub, "publish", { simple: true, ...destination, service: "takeout", reward: "2", details: "PRIVATE-旧地址32楼301，微信 contact_123" });
+  f.database.transaction(() => {
+    const before = f.database.readState(), after = structuredClone(before);
+    after.tasks[order.id].building = "";
+    delete after.tasks[order.id].deliveryLocation;
+    f.database.writeState(before, after);
+  }, true);
+  f.restart();
+  const listed = f.view(outsider).tasks.find(task => task.id === order.id);
+  assert.equal(listed.building, "");
+  assert.equal(listed.deliveryLocation, undefined);
+  assert.deepEqual(listed.private, {});
+  f.act(runner, "accept", order.id);
+  f.deliver(order.id);
+  f.act(pub, "confirm", order.id);
+  assert.equal(f.view(pub, order.id).detail.status, "completed");
 });

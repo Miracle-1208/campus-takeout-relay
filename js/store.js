@@ -672,7 +672,20 @@
       room: room || (u.publishDefaults?.building === u.building && u.publishDefaults.floor === u.floor ? u.publishDefaults.room : ""), limitMin, waitMin, handoff, waitAgreement: made[0].waitAgreement };
     return made[0];
   }
+  function taskDestinationText(value, label) {
+    if (typeof value !== "string" || !value.trim()) fail(`请填写${label}`);
+    const text = value.trim();
+    if (text.length > C.MAX_TASK_DESTINATION || /[\r\n\u0000-\u001f\u007f]/.test(text))
+      fail(`${label}请填写一行文字，最多 ${C.MAX_TASK_DESTINATION} 字`);
+    return text;
+  }
   function makeSimpleTask(u, f) {
+    let building = taskDestinationText(f.building, "要送到的楼栋");
+    if (/^\d+$/.test(building)) building = taskDestinationText(building + "楼", "要送到的楼栋");
+    if (!C.DELIVERY_LOCATIONS.includes(f.deliveryLocation) && f.deliveryLocation !== "custom")
+      fail("请选择送达位置，或选择手动输入");
+    const deliveryLocation = f.deliveryLocation === "custom"
+      ? taskDestinationText(f.customLocation, "具体送达位置") : f.deliveryLocation;
     const service = f.service;
     if (!Object.hasOwn(C.SERVICES, service)) fail("请选择需要的帮助");
     const details = String(f.details ?? "").trim();
@@ -693,11 +706,11 @@
     do { shortId = Math.random().toString(36).slice(2, 8).toUpperCase(); }
     while (Object.values(db.tasks).some(t => t.shortId === shortId));
     // Keep free text and images together in the existing private projection.
-    // No structured route, deadline, meal budget or points escrow is inferred.
+    // Only the explicitly entered destination is public; no route or deadline is inferred.
     const t = {
       id: uid("t"), shortId, simple: true, groupId: null, type: 2, step: 0,
       service, paymentMode: "wechat", wechat: {}, publisherId: u.id,
-      runnerId: null, recipientId: null, building: "", floor: 0,
+      runnerId: null, recipientId: null, building, deliveryLocation, floor: 0,
       pickup: "", merchant: "", bags: null, limitMin: null, waitMin: 0,
       note: "", handoff: "in_person", storageAllowed: false, storageLocation: "",
       handoffPlace: "", handoffTime: "", waitAgreement: "交接安排由双方通过微信协商",
