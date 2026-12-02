@@ -22,6 +22,27 @@
     <nav id="bottom-nav" class="bottom-nav" aria-label="主要导航"></nav>
     <div id="toast" role="status" aria-live="polite"></div>
 
+    <dialog id="launch-announcement" class="launch-announcement" aria-labelledby="announcement-title">
+      <span class="announcement-hanger" aria-hidden="true"></span>
+      <article class="announcement-paper">
+        <header class="announcement-header">
+          <h2 id="announcement-title" tabindex="-1">上线公告</h2>
+          <time datetime="2026-12-02">2026 年 12 月 2 日</time>
+          <button type="button" class="announcement-close" data-close-announcement aria-label="关闭公告">×</button>
+        </header>
+        <div class="announcement-copy" tabindex="0" aria-label="公告内容">
+          <p class="announcement-greeting"><strong>大家好呀，我们是懒了蛙！</strong></p>
+          <p>这两天校内配送停了，有好多人找我们做一个校内互帮互助悬赏送外卖的网站，这就是懒了蛙的创作思想源泉</p>
+          <p>现在先通过<strong>微信联系和付款</strong>。发任务时，记得在说明或图片里留下微信联系方式。有人接单后，双方加个微信，把取送和费用聊清楚，通过微信付款。收到东西后，发布任务的同学回来点一下 <strong>“确认收货”</strong> 就好。</p>
+          <p>我们答应大家：因为网站备案审核有延滞，从这条公告发布起，<strong>两周内上线积分功能，1 元 = 10 积分</strong>。到时候，只要在积分功能上线前登录过懒了蛙，<strong>每人都会收到我们送的 60 积分</strong>。谢谢大家来捧场！</p>
+          <p class="announcement-wish">祝大家玩的愉快！</p>
+        </div>
+        <footer class="announcement-footer">
+          <button type="button" class="btn announcement-ack" data-close-announcement>知道了</button>
+        </footer>
+      </article>
+    </dialog>
+
     <script src="js/config.js"></script>
     <script src="js/runtime-config.js"></script>
     <script src="js/store.js"></script>

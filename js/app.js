@@ -100,6 +100,26 @@
     sendingCode = false,
     resendAt = 0;
   const view = $("#view");
+  function showAnnouncement() {
+    const dialog = $("#launch-announcement");
+    if (!dialog) return;
+    dialog.querySelectorAll("[data-close-announcement]").forEach((button) => {
+      button.addEventListener("click", () => dialog.close());
+    });
+    dialog.addEventListener("keydown", (event) => {
+      if (event.key !== "Tab") return;
+      const stops = [...dialog.querySelectorAll('button, [tabindex="0"]')];
+      const first = stops[0], last = stops.at(-1), active = document.activeElement;
+      if ((event.shiftKey && (active === first || !stops.includes(active))) || (!event.shiftKey && active === last)) {
+        event.preventDefault();
+        (event.shiftKey ? last : first).focus({ preventScroll: true });
+      }
+    });
+    dialog.addEventListener("close", () => document.documentElement.classList.remove("announcement-open"));
+    document.documentElement.classList.add("announcement-open");
+    dialog.showModal();
+    $("#announcement-title").focus({ preventScroll: true });
+  }
   function toast(msg, error = false) {
     const el = $("#toast");
     el.textContent = msg;
@@ -1173,6 +1193,8 @@
       syncFailed = true;
     } finally { syncing = false; }
   }, 1000);
+  // One announcement per document load, including refresh; route changes do not reopen it.
+  showAnnouncement();
   (async () => {
     try {
       await A.restore();

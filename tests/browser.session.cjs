@@ -1,3 +1,4 @@
+const { visit } = require("./browser.helpers.cjs");
 // Dedicated temporary browser profiles verify closing/reopening the browser itself.
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
@@ -43,7 +44,7 @@ const DAY = 86400000, email = "remember-browser@pku.edu.cn";
   try {
     await start();
     let page = await open();
-    await page.goto(origin + "/#/login/code");
+    await visit(page, origin + "/#/login/code");
     await page.getByLabel("校园邮箱", { exact: true }).fill(email);
     await page.getByRole("button", { name: "获取验证码", exact: true }).click();
     await page.getByText("验证码邮件已提交发送，请查看收件箱或垃圾邮件", { exact: true }).waitFor();
@@ -56,21 +57,21 @@ const DAY = 86400000, email = "remember-browser@pku.edu.cn";
     assert.ok(cookie.httpOnly && cookie.expires * 1000 > Date.now() + 29 * DAY);
     assert.equal(await page.evaluate(token => JSON.stringify(localStorage).includes(token), cookie.value), false);
     const secondTab = await context.newPage();
-    await secondTab.goto(origin + "/#/me");
+    await visit(secondTab, origin + "/#/me");
     await secondTab.locator('form[data-form="profile"]').waitFor();
     assert.equal(await secondTab.evaluate(() => Store.me().email), email);
     await closeBrowser(); await stop();
 
     // Reuse the same profile and persisted database after 29 days without requesting email.
     time += 29 * DAY; await start(); page = await open();
-    await page.goto(origin + "/#/login");
+    await visit(page, origin + "/#/login");
     await page.waitForURL(/#\/tasks$/);
     assert.equal(await page.evaluate(() => Store.me().email), email);
     assert.equal(sent.length, 1);
     cookie = (await context.cookies()).find(c => c.name === "lanlewa_session");
     assert.ok(cookie.httpOnly && cookie.expires * 1000 > Date.now() + 29 * DAY);
     time += 2 * DAY;
-    await page.goto(origin + "/#/me");
+    await visit(page, origin + "/#/me");
     await page.locator('form[data-form="profile"]').waitFor();
     assert.equal(await page.evaluate(() => Store.me().email), email);
     assert.equal(sent.length, 1, "自动续期后超过首次登录 30 天仍无需验证码");
@@ -78,26 +79,26 @@ const DAY = 86400000, email = "remember-browser@pku.edu.cn";
     await page.waitForURL(/#\/$/);
     assert.equal((await context.cookies()).some(c => c.name === "lanlewa_session"), false);
     await closeBrowser();
-    page = await open(); await page.goto(origin + "/#/me");
+    page = await open(); await visit(page, origin + "/#/me");
     await page.locator('form[data-form="passwordLogin"]').waitFor();
     await closeBrowser();
-    page = await open("fresh"); await page.goto(origin + "/#/me");
+    page = await open("fresh"); await visit(page, origin + "/#/me");
     await page.locator('form[data-form="passwordLogin"]').waitFor();
     await closeBrowser();
 
     // Browser-only preview also remembers its identity after all tabs/processes close.
-    page = await open("demo"); await page.goto(origin + "/#/login");
+    page = await open("demo"); await visit(page, origin + "/#/login");
     await page.getByLabel("校园邮箱", { exact: true }).fill("remember-demo@pku.edu.cn");
     await page.getByRole("button", { name: "获取验证码", exact: true }).click();
     await page.getByRole("button", { name: "登录 / 注册", exact: true }).click();
     await page.waitForURL(/#\/me$/);
     await closeBrowser(); page = await open("demo");
-    await page.goto(origin + "/#/login"); await page.waitForURL(/#\/tasks$/);
+    await visit(page, origin + "/#/login"); await page.waitForURL(/#\/tasks$/);
     assert.equal(await page.evaluate(() => Store.me().email), "remember-demo@pku.edu.cn");
-    await page.goto(origin + "/#/me");
+    await visit(page, origin + "/#/me");
     await page.getByRole("button", { name: "退出登录", exact: true }).click();
     await page.waitForURL(/#\/$/);
-    await closeBrowser(); page = await open("demo"); await page.goto(origin + "/#/me");
+    await closeBrowser(); page = await open("demo"); await visit(page, origin + "/#/me");
     await page.locator('form[data-form="login"]').waitFor();
     assert.equal(sent.length, 1);
     console.log("PASS 同一浏览器关闭重开、新标签、服务器重启、29 天后免验证、自动续期、主动退出、新设备隔离及本地演示记忆；仅发送一次替身验证码");

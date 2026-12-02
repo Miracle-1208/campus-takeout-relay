@@ -1,3 +1,4 @@
+const { visit } = require("./browser.helpers.cjs");
 // Default release mode, existing point accounts and real HTTP; isolated database and fake mail.
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
@@ -53,7 +54,7 @@ const owner = "owner@pku.edu.cn", runner = "runner@pku.edu.cn", admin = "admin@p
       return page;
     }
     async function check(page, route, screenshot) {
-      await page.goto(origin + "/#/" + route);
+      await visit(page, origin + "/#/" + route);
       await page.locator("#view .page, #view .login-page, #view .campus-home").first().waitFor();
       assert.doesNotMatch(await page.locator("body").innerText(), /积分|充值|提现|赠分|邀请码|余额|流水/);
       const generatedText = await page.evaluate(() => [...document.querySelectorAll("body *")]

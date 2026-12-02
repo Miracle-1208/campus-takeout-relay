@@ -1,3 +1,4 @@
+const { visit, reload } = require("./browser.helpers.cjs");
 // Exercise the actual upload/form/API flow against an isolated SQLite server.
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
@@ -47,7 +48,7 @@ const output = path.join(root, ".test-output", "simple-publish");
     return page;
   }
   async function form(page, service = "takeout") {
-    await page.goto(origin + "/#/publish/" + service);
+    await visit(page, origin + "/#/publish/" + service);
     const f = page.locator('form[data-form="publish"]');
     await f.waitFor();
     return f;
@@ -97,7 +98,7 @@ const output = path.join(root, ".test-output", "simple-publish");
     await snap(pub, "publish-small-mobile.png");
     await pub.setViewportSize({ width: 390, height: 844 });
     for (const [service, action] of [["takeout", "帮我取外卖"], ["canteen_buy", "帮我带份饭"], ["up", "帮我送上楼"]]) {
-      await desktop.goto(origin + "/#/");
+      await visit(desktop, origin + "/#/");
       await desktop.getByRole("link", { name: action, exact: true }).click();
       await desktop.waitForURL(new RegExp("#/publish/" + service + "$"));
       assert.equal(await desktop.locator('[name="service"]').inputValue(), service);
@@ -143,15 +144,15 @@ const output = path.join(root, ".test-output", "simple-publish");
     assert.deepEqual(await pub.evaluate(() => Store.ledger()), originalLedger);
     assert.match(await pub.locator(".detail-title h2").innerText(), /37楼 · 6楼/);
 
-    await runner.goto(origin + "/#/tasks");
+    await visit(runner, origin + "/#/tasks");
     await runner.getByText("¥2.35", { exact: true }).waitFor();
     await runner.locator(`.task[href="#/task/${id}"]`).getByText(/37楼 · 6楼/).waitFor();
     await snap(runner, "hall-destination-mobile.png");
     assert.doesNotMatch(await runner.locator("#view").innerText(), /contact_123|PRIVATE-4381/);
-    await desktop.goto(origin + "/#/tasks");
+    await visit(desktop, origin + "/#/tasks");
     await desktop.locator(`.task[href="#/task/${id}"]`).getByText(/37楼 · 6楼/).waitFor();
     await snap(desktop, "hall-destination-desktop.png");
-    await runner.goto(url);
+    await visit(runner, url);
     await runner.getByRole("button", { name: "接单", exact: true }).click();
     await runner.locator(".task-description").waitFor();
     assert.equal(await runner.locator(".task-description").innerText(), text);
@@ -159,14 +160,14 @@ const output = path.join(root, ".test-output", "simple-publish");
     await noOverflow(runner);
 
     await stop(); await start();
-    await runner.reload();
+    await reload(runner);
     await runner.locator(".task-description").waitFor();
     assert.equal(await runner.locator(".task-description").innerText(), text);
     assert.ok(await runner.locator(".task-attachments img").evaluateAll(els => els.every(e => e.complete && e.naturalWidth > 0)));
     assert.match(await runner.locator(".detail-title h2").innerText(), /37楼 · 6楼/);
 
     for (const page of [pub, runner]) {
-      await page.goto(url);
+      await visit(page, url);
       assert.equal(await page.locator('.detail form, .detail [data-act="start"], .detail [data-act="arrive"], .detail [data-act="deliver"], .detail [data-act="wechat-paid"], .detail [data-act="wechat-received"]').count(), 0);
       assert.doesNotMatch(await page.locator(".detail").innerText(), /按单核验|开始配送|交付凭证|待微信付款|订单临时聊天|评价这次配送/);
     }
@@ -186,7 +187,7 @@ const output = path.join(root, ".test-output", "simple-publish");
     assert.equal(await pub.evaluate(id => Store.task(id).payment, id), undefined);
     assert.equal(await runner.locator(".detail button").count(), 0);
     await stop(); await start();
-    await pub.reload(); await runner.reload();
+    await reload(pub); await reload(runner);
     await pub.locator(".tag.completed").waitFor();
     await runner.locator(".tag.completed").waitFor();
 
@@ -208,7 +209,7 @@ const output = path.join(root, ".test-output", "simple-publish");
     await pub.waitForURL(/#\/task\//);
     assert.equal(await pub.locator(".task-attachments img").count(), 0);
     const customId = pub.url().split("/").at(-1);
-    await runner.goto(origin + "/#/tasks");
+    await visit(runner, origin + "/#/tasks");
     await runner.getByRole("searchbox", { name: "搜索悬赏" }).fill("东侧大厅");
     await runner.getByRole("button", { name: "搜索", exact: true }).click();
     await runner.locator(`.task[href="#/task/${customId}"]`).getByText(/45甲楼 · 东侧大厅/).waitFor();
@@ -231,10 +232,10 @@ const output = path.join(root, ".test-output", "simple-publish");
     await f.getByRole("button", { name: "发布任务", exact: true }).click();
     await pub.waitForURL(/#\/task\//);
     const upstairsId = pub.url().split("/").at(-1);
-    await runner.goto(origin + "/#/tasks");
+    await visit(runner, origin + "/#/tasks");
     await runner.locator('[data-act="filter"][data-value="up"]').click();
     await runner.locator(`.list a[href="#/task/${upstairsId}"]`).waitFor();
-    await runner.goto(origin + "/#/");
+    await visit(runner, origin + "/#/");
     await runner.locator('[data-act="home-filter"][data-value="up"]').click();
     await runner.locator(`.home-task[href="#/task/${upstairsId}"]`).waitFor();
     assert.match(await runner.locator(`.home-task[href="#/task/${upstairsId}"] h3`).innerText(), /37楼 · 6楼/);
@@ -253,7 +254,7 @@ const output = path.join(root, ".test-output", "simple-publish");
     assert.ok((await pub.locator(".detail-title h2").innerText()).includes(hostileLocation));
     assert.equal(await pub.locator(".detail-title h2 img").count(), 0);
     await noOverflow(pub);
-    await runner.goto(origin + "/#/tasks");
+    await visit(runner, origin + "/#/tasks");
     await runner.locator('[data-act="filter"][data-value="all"]').click();
     const literalRow = runner.locator(`.task[href="#/task/${literalId}"]`);
     await literalRow.waitFor();

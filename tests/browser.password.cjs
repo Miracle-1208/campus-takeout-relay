@@ -1,3 +1,4 @@
+const { visit } = require("./browser.helpers.cjs");
 // Real HTTP + SQLite + persistent Edge profile; email is captured in memory only.
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
@@ -40,7 +41,7 @@ const changed = "My second campus password!", recovered = "My recovered campus p
     await page.screenshot({path:path.join(output,name),fullPage:true});
   }
   async function passwordLogin(page,value,account=loginName) {
-    await page.goto(origin+"/#/login");
+    await visit(page, origin+"/#/login");
     await page.getByLabel("账号名",{exact:true}).fill(account);
     await page.getByLabel("密码",{exact:true}).fill(value);
     await page.getByRole("button",{name:"登录",exact:true}).click();
@@ -52,14 +53,14 @@ const changed = "My second campus password!", recovered = "My recovered campus p
     await page.getByRole("button",{name:"保存账号与密码",exact:true}).click();
   }
   async function logout(page) {
-    await page.goto(origin+"/#/me");
+    await visit(page, origin+"/#/me");
     await page.getByRole("button",{name:"退出登录",exact:true}).click();
     await page.waitForURL(/#\/$/);
   }
   try {
     await start();
     let opened=await open();context=opened.c;let page=opened.page;
-    await page.goto(origin+"/#/login");
+    await visit(page, origin+"/#/login");
     await page.locator('form[data-form="passwordLogin"]').waitFor();
     await screenshot(page,"login-mobile.png");
     await page.getByRole("link",{name:"邮箱验证",exact:true}).click();
@@ -95,7 +96,7 @@ const changed = "My second campus password!", recovered = "My recovered campus p
     assert.equal(sent.length,1);
     opened=await open("other");otherContext=opened.c;const other=opened.page;
     await passwordLogin(other,password);await other.waitForURL(/#\/me$/);
-    await page.goto(origin+"/#/password");
+    await visit(page, origin+"/#/password");
     await savePassword(page,changed,"wrong current password");
     await page.getByText("当前密码不正确，请重新输入，或通过邮箱验证码重设密码",{exact:true}).waitFor();
     await savePassword(page,changed,password);await page.waitForURL(/#\/me$/);
@@ -103,7 +104,7 @@ const changed = "My second campus password!", recovered = "My recovered campus p
     await otherContext.close();otherContext=null;
     await context.close();context=null;await stop();await start();
     opened=await open();context=opened.c;page=opened.page;
-    await page.goto(origin+"/#/me");await page.getByRole("link",{name:"修改账号与密码",exact:true}).waitFor();
+    await visit(page, origin+"/#/me");await page.getByRole("link",{name:"修改账号与密码",exact:true}).waitFor();
     assert.equal(await page.evaluate(()=>Auth.username),"a");
     assert.equal(await page.evaluate(()=>Store.me().id),identity);
     await page.getByRole("link",{name:"修改账号与密码",exact:true}).click();
@@ -116,7 +117,7 @@ const changed = "My second campus password!", recovered = "My recovered campus p
     await passwordLogin(page,changed);await page.waitForURL(/#\/me$/);
     assert.equal(sent.length,1);
     await logout(page);mailUnavailable=false;time+=60000;
-    await page.goto(origin+"/#/login");
+    await visit(page, origin+"/#/login");
     await page.getByRole("link",{name:"忘记账号或密码",exact:true}).click();
     await page.getByLabel("校园邮箱",{exact:true}).fill(email);
     await page.getByRole("button",{name:"获取验证码",exact:true}).click();
@@ -135,7 +136,7 @@ const changed = "My second campus password!", recovered = "My recovered campus p
     const storage=await page.evaluate(()=>JSON.stringify({local:localStorage,session:sessionStorage}));
     for(const value of [password,changed,recovered,"scrypt$"]) assert.ok(!storage.includes(value));
     await logout(page);await page.setViewportSize({width:1280,height:900});
-    await page.goto(origin+"/#/login");await screenshot(page,"login-desktop.png");
+    await visit(page, origin+"/#/login");await screenshot(page,"login-desktop.png");
 
     // Existing password-only accounts can add a short name without changing their password.
     const legacyEmail="legacy-password@pku.edu.cn";

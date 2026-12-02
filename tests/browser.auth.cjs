@@ -1,3 +1,4 @@
+const { visit, reload } = require("./browser.helpers.cjs");
 // Uses a real local HTTP backend and an in-memory mail transport. No external mail is sent.
 const assert = require("node:assert/strict");
 const path = require("node:path");
@@ -35,7 +36,7 @@ const { createBusinessService } = require("../server/business.cjs");
   const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
   page.on("pageerror", (error) => errors.push(error.message));
   try {
-    await page.goto(base);
+    await visit(page, base);
     await page.getByRole("link", { name: "登录 / 注册", exact: true }).click();
     await page.getByRole("link", { name: "邮箱验证", exact: true }).click();
     await page
@@ -76,7 +77,7 @@ const { createBusinessService } = require("../server/business.cjs");
     assert.equal(await page.locator("[data-switch]").count(), 0);
     assert.equal(await page.locator('[data-act="seed"]').count(), 0);
     const balance = await page.evaluate(() => Store.me().bonus);
-    await page.reload();
+    await reload(page);
     await page.locator('form[data-form="profile"]').waitFor();
     assert.equal(await page.evaluate(() => Store.me().bonus), balance);
     assert.equal(
@@ -104,7 +105,7 @@ const { createBusinessService } = require("../server/business.cjs");
       401,
     );
     unavailable = true;
-    await page.reload();
+    await reload(page);
     await page.getByRole("link", { name: "登录 / 注册", exact: true }).click();
     await page.getByRole("link", { name: "邮箱验证", exact: true }).click();
     await page
@@ -133,7 +134,7 @@ const { createBusinessService } = require("../server/business.cjs");
     });
     assert.deepEqual(errors, []);
     await page.route("**/js/runtime-config.js", (route) => route.abort());
-    await page.reload();
+    await reload(page);
     await page
       .getByText("登录配置未加载，请刷新页面重试", { exact: true })
       .waitFor();

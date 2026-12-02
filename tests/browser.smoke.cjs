@@ -1,3 +1,4 @@
+const { visit, reload } = require("./browser.helpers.cjs");
 // 在独立、无登录信息的浏览器上下文中操作实际 UI，不访问用户浏览器数据。
 const { chromium } = require(process.env.PLAYWRIGHT_MODULE || "playwright");
 const assert = require("node:assert/strict");
@@ -40,7 +41,7 @@ const sample = {
       .first()
       .waitFor();
   async function identity(nickname) {
-    await page.goto(base + "#/me");
+    await visit(page, base + "#/me");
     const select = page.locator("[data-switch]");
     const options = await select.locator("option").allTextContents();
     const label = options.find((x) => x.startsWith(nickname + " · "));
@@ -49,7 +50,7 @@ const sample = {
     await page.getByRole("heading", { name: nickname, exact: true }).waitFor();
   }
   async function publish(extra = {}) {
-    await page.goto(base + "#/publish");
+    await visit(page, base + "#/publish");
     await page.locator("form[data-form=publish]").waitFor();
     // Historical fixtures keep exercising legacy fulfillment; the new form has
     // its own end-to-end coverage in browser.publish.cjs.
@@ -60,7 +61,7 @@ const sample = {
       reward: 20, reward1: 20, reward2: 10, mealBudget: 120, limitMin: 30, waitMin: 0,
       handoff: "in_person", handoffPlace: "45甲楼允许交接的值班台旁", handoffTime: "双方在聊天中确认",
     }).id, extra);
-    await page.goto(base + "#/task/" + id);
+    await visit(page, base + "#/task/" + id);
     await page.waitForURL(/#\/task\//);
     await status("待接单");
     return page.url();
@@ -97,17 +98,17 @@ const sample = {
     );
   }
   try {
-    await page.goto(base);
+    await visit(page, base);
     await page.getByRole("heading", { level: 1 }).waitFor();
     assert.equal(await page.locator('form[data-form="login"]').count(), 0);
     await page.locator(".home-orders-heading a").click();
     await page
       .getByRole("heading", { name: "任务大厅", exact: true })
       .waitFor();
-    await page.goto(base);
+    await visit(page, base);
     await page.getByRole("link", { name: "帮我带份饭", exact: true }).click();
     await page.getByRole("heading", { name: "校园邮箱登录" }).waitFor();
-    await page.reload();
+    await reload(page);
     await page
       .getByLabel("校园邮箱", { exact: true })
       .fill("browserpub@stu.pku.edu.cn");
@@ -126,14 +127,14 @@ const sample = {
       "canteen_buy",
     );
     assert.equal(await page.locator("[name=details]").count(), 1);
-    await page.goto(base + "#/");
+    await visit(page, base + "#/");
     await page.getByRole("link", { name: "帮我送上楼", exact: true }).click();
     assert.equal(await page.locator("[name=service]").inputValue(), "up");
-    await page.goto(base + "#/");
+    await visit(page, base + "#/");
     await page.getByRole("link", { name: "帮我取外卖", exact: true }).click();
     assert.equal(await page.locator("[name=service]").inputValue(), "takeout");
     assert.equal(await page.locator("[name=type]").count(), 0);
-    await page.goto(base + "#/me");
+    await visit(page, base + "#/me");
     const recharge = page.locator("form[data-form=recharge]");
     await recharge.locator("input").fill("100");
     await recharge.getByRole("button").click();
@@ -144,19 +145,19 @@ const sample = {
 
     const single = await publish();
     await identity("anan");
-    await page.goto(single);
+    await visit(page, single);
     await page.getByRole("button", { name: "接下这一段" }).click();
     await takeAndArrive();
     await proof();
     await identity("界面发布者");
-    await page.goto(single);
+    await visit(page, single);
     await page.getByRole("button", { name: "我已收到餐，确认结算" }).click();
     await status("已结算");
     const review = page.locator("form[data-form=review]");
     await review.locator("textarea").fill("按约定完成交接");
     await review.getByRole("button").click();
     await screenshot("desktop-order.png");
-    await page.goto(base + "#/notifications");
+    await visit(page, base + "#/notifications");
     assert.ok(
       (await page.locator(".notice-list").innerText()).includes("即将到达"),
     );
@@ -172,12 +173,12 @@ const sample = {
     assert.equal(await page.locator(".pts").innerText(), before);
     const mealDone = await publish({ service: "canteen_buy" });
     await identity("mumu");
-    await page.goto(mealDone);
+    await visit(page, mealDone);
     await page.getByRole("button", { name: "接下这一段" }).click();
     await takeAndArrive(110);
     await proof();
     await identity("界面发布者");
-    await page.goto(mealDone);
+    await visit(page, mealDone);
     await page.getByRole("button", { name: "我已收到餐，确认结算" }).click();
     await status("已结算");
     assert.ok(
@@ -191,37 +192,37 @@ const sample = {
       .getAttribute("href");
     const second = base + secondHash;
     await identity("mumu");
-    await page.goto(first);
+    await visit(page, first);
     await page.getByRole("button", { name: "接下这一段" }).click();
     await status("等待另一段匹配");
     assert.equal(await page.locator("form[data-form=pickup]").count(), 0);
     await identity("anan");
-    await page.goto(second);
+    await visit(page, second);
     await page.getByRole("button", { name: "接下这一段" }).click();
     await status("等待楼下交接");
     await identity("mumu");
-    await page.goto(first);
+    await visit(page, first);
     await takeAndArrive();
     await proof(true);
     await identity("anan");
-    await page.goto(first);
+    await visit(page, first);
     await page.getByAltText("交付凭证").waitFor();
     await page
       .getByRole("button", { name: "我已收到餐，确认两段交接" })
       .click();
     await status("已结算");
-    await page.goto(second);
+    await visit(page, second);
     await takeAndArrive();
     await proof();
     await identity("界面发布者");
-    await page.goto(second);
+    await visit(page, second);
     await page.getByRole("button", { name: "我已收到餐，确认结算" }).click();
     await status("已结算");
     console.log("PASS 两段提前匹配、楼下确认交接、逐段完成结算");
 
     const disputed = await publish();
     await identity("anan");
-    await page.goto(disputed);
+    await visit(page, disputed);
     await page.getByRole("button", { name: "接下这一段" }).click();
     await page
       .getByText("餐品异常、无人取餐或其他争议", { exact: true })
@@ -233,7 +234,7 @@ const sample = {
       .click();
     await status("争议处理中");
     await identity("reviewer");
-    await page.goto(base + "#/admin");
+    await visit(page, base + "#/admin");
     const resolution = page.locator("form[data-form=resolve]").first();
     await resolution.locator("[name=action]").selectOption("settle");
     await resolution.locator("[name=labor]").fill("5");
@@ -250,11 +251,11 @@ const sample = {
     console.log("PASS 异常申报、人工审核、部分结算与退款");
 
     await identity("anan");
-    await page.goto(single);
+    await visit(page, single);
     assert.equal(await page.locator(".credentials").count(), 0);
     assert.equal(await page.getByAltText("交付凭证").count(), 0);
     await page.setViewportSize({ width: 390, height: 844 });
-    await page.goto(base + "#/tasks");
+    await visit(page, base + "#/tasks");
     assert.ok(
       await page.evaluate(
         () => document.documentElement.scrollWidth <= window.innerWidth,
@@ -262,7 +263,7 @@ const sample = {
       "手机页面不能横向溢出",
     );
     await screenshot("mobile-tasks.png");
-    await page.goto(base + "#/");
+    await visit(page, base + "#/");
     await screenshot("mobile-home.png");
     assert.ok(
       await page.evaluate(
