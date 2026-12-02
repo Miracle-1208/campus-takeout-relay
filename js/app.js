@@ -23,10 +23,11 @@
   const ended = (t) => ["completed", "cancelled"].includes(t.status);
   const trial = C.TRANSACTION_MODE === "wechat";
   const offline = (t) => t?.paymentMode === "wechat";
+  const contactOnly = (t) => !!t?.simple && offline(t);
   const money = (cents) => (Number(cents || 0) / 100).toFixed(2);
   const valueOf = (t, value) => offline(t) ? money(value) : value;
   const amount = (t, value) => offline(t) ? `¥${money(value)}` : `${value} 测试积分`;
-  const paymentPending = (t) => offline(t) && t.payment?.status === "pending";
+  const paymentPending = (t) => offline(t) && !contactOnly(t) && t.payment?.status === "pending";
   const opt = (values, current) =>
     Object.entries(
       Array.isArray(values)
@@ -47,8 +48,9 @@
   const button = (act, label, ghost = false, attrs = "") =>
     `<button type="button" class="btn ${ghost ? "ghost" : ""}" data-act="${act}" ${attrs}>${label}</button>`;
   const empty = (text) => `<div class="empty"><span class="empty-doodle" aria-hidden="true">${frogMark()}</span><p>${text}</p></div>`;
-  const badge = (t) =>
-    `<span class="tag ${t.status}">${offline(t) && t.status === "completed" ? "配送已完成" : C.STATUS[t.status]}</span>${paymentPending(t) ? `<span class="tag">${t.payment.payerMarkedAt ? "待确认收款" : "待微信付款"}</span>` : ""}${t.late && !ended(t) ? '<span class="tag overdue">已超时 · 可协商</span>' : ""}`;
+  const badge = (t) => contactOnly(t)
+    ? `<span class="tag ${t.status}">${({ open: "待接单", completed: "已完成", cancelled: "已取消", disputed: "处理中" })[t.status] || "待确认收货"}</span>`
+    : `<span class="tag ${t.status}">${offline(t) && t.status === "completed" ? "配送已完成" : C.STATUS[t.status]}</span>${paymentPending(t) ? `<span class="tag">${t.payment.payerMarkedAt ? "待确认收款" : "待微信付款"}</span>` : ""}${t.late && !ended(t) ? '<span class="tag overdue">已超时 · 可协商</span>' : ""}`;
   const route = (type, size = "") => {
     const on = { 1: [1, 0, 1], 2: [1, 1, 0], 3: [0, 1, 1] }[type];
     return `<div class="route ${size}" aria-label="${C.TASK_TYPES[type].name}">${["取餐点", "楼下", "门口"].map((l, i) => `${i ? `<i class="seg ${type === 1 || (type === 2 && i === 1) || (type === 3 && i === 2) ? "on" : ""}"></i>` : ""}<span class="st ${on[i] ? "on" : ""}"><b></b><em>${l}</em></span>`).join("")}</div>`;
@@ -70,10 +72,7 @@
     `type="number" min="0" max="${valueOf(t, max)}" step="${offline(t) ? "0.01" : "1"}" required`);
   function wechatPanel(t) {
     if (!offline(t)) return "";
-    if (t.simple) return `<div class="panel"><h3>微信联系</h3><p>按任务说明中的联系方式直接加微信，协商交接与付款。${t.service === "canteen_buy" ? "餐费由双方另行约定。" : ""}</p>
-      ${t.payment && (t.isPublisher || t.isRunner) ? `<p>跑腿费：${amount(t, t.payment.amount)} · ${t.payment.status === "received" ? "已确认收款" : t.payment.status === "not_required" ? "无需付款" : t.payment.payerMarkedAt ? "待确认收款" : "待微信付款"}</p>
-      ${paymentPending(t) && t.isPublisher && !t.payment.payerMarkedAt ? button("wechat-paid", "我已在微信付款", true) : ""}
-      ${paymentPending(t) && t.isRunner ? button("wechat-received", "我已确认微信到账") : ""}` : ""}</div>`;
+    if (t.simple) return `<div class="panel"><h3>微信联系</h3><p>接单后，按任务说明或图片中的联系方式加微信，约定取送和付款。收到后，由发布者点击“确认收货”。${t.service === "canteen_buy" ? "餐费由双方在微信另行约定。" : ""}</p></div>`;
     if (!t.isPublisher && !t.isRunner) return '<div class="panel"><h3>微信联系与付款</h3><p class="note">接单后，仅本段发布者和接单者能查看彼此的微信信息。</p></div>';
     const counterpart = t.isPublisher ? t.wechat?.runner : t.wechat?.publisher;
     const name = t.isPublisher ? t.runnerName : t.publisherName;
@@ -543,11 +542,29 @@
       );
     return a.join("");
   }
+  function contactTaskPage(t) {
+    let action = "";
+    if (t.status === "open") action = t.isPublisher
+      ? button("cancel", "取消任务", true)
+      : t.canAcceptReason ? `<p class="muted">${esc(t.canAcceptReason)}</p>` : button("accept", "接单");
+    else if (t.canConfirm) action = `<p>收到本单物品后，请确认收货。</p>${button("confirm", "确认收货")}`;
+    else if (!ended(t) && t.isRunner) action = '<p>请按任务说明加微信联系发布者，完成后等待对方确认收货。</p>';
+    if (t.status === "disputed") action = '<p>这笔任务正在处理中，请通过微信联系对方，或在个人中心提交反馈。</p>';
+    return `<section class="page detail narrow"><a class="back" href="#/tasks">任务大厅</a>
+      <div class="detail-head"><div class="eyebrow">${C.SERVICES[t.service]} · #${t.shortId}</div>
+        <div class="detail-title"><h2>${where(t)}</h2><div class="reward big">${amount(t, t.reward)}<small>跑腿费</small></div></div>
+        <div class="facts">${badge(t)}<span>发布者 ${esc(t.publisherName)}</span>${t.runnerName ? `<span>接单者 ${esc(t.runnerName)}</span>` : ""}</div>
+      </div>${simpleDetailsHtml(t)}${!ended(t) ? wechatPanel(t) : ""}
+      ${action ? `<section class="panel receipt-action">${action}</section>` : ""}
+      ${ended(t) ? `<p class="note">${t.status === "completed" ? (t.receivedAt ? "发布者已确认收货，任务已完成。" : "任务已完成。") : "任务已取消。"}费用由双方在微信处理。</p>` : ""}
+    </section>`;
+  }
   pages.task = (id) => {
     const t = S.task(id),
       u = S.me();
     if (!t)
       return `<section class="page">${empty('没有找到这条任务。<a href="#/tasks">返回大厅</a>')}</section>`;
+    if (contactOnly(t)) return contactTaskPage(t);
     const p = t.private;
     const privateRows = Object.entries({
       room: "目的房号",
@@ -601,7 +618,7 @@
         ${wechatFields(u, true)}<p class="note">可选填个人微信信息。发布任务时，请在任务说明或图片中写清联系方式。</p>
         <button class="btn">保存资料</button>
       </form><h3 class="sub">申诉与反馈</h3><form class="form" data-form="appeal"><label>申诉说明<textarea name="detail" maxlength="800" required placeholder="说明需要复核的情况"></textarea></label><button class="btn ghost">提交人工复核</button></form>
-      </div><div class="col"><div class="panel"><h3>通过微信付跑腿费</h3><p>发单时填写跑腿费（元），在任务说明或图片中留下联系方式。接单后通过微信联系，收餐后付款，接单者核实到账后确认。</p><p class="note">网站仅记录订单和双方的付款确认，不代收、托管或自动退还费用。</p></div>
+      </div><div class="col"><div class="panel"><h3>微信联系，确认收货</h3><p>发单时填写跑腿费（元），在任务说明或图片中留下微信联系方式。接单后双方通过微信约定取送和付款，收到后由发布者在订单中确认收货。</p></div>
       <h3 class="sub">异常、投诉与申诉记录</h3><div class="panel">${S.cases().map(caseSummary).join("") || '<p class="muted">暂无记录</p>'}</div>
       <div class="demo"><h3>${A.real ? "数据与账户" : "演示工具"}</h3><p class="note">${A.real ? "资料和订单保存在服务器，换设备登录仍可查看。" : "仅用于本地体验，不要使用演示收款信息实际付款。"}</p>
         <div class="row">${!A.real ? button("seed", "加载演示任务与审核员", true) : ""}${button("export", "导出我的记录", true)}${button("logout", "退出登录", true)}${!A.real ? button("reset", "清空新版演示数据", true) : ""}</div>
@@ -646,13 +663,13 @@
       ["任务段数", m.total],
       [trial ? "配送已完成" : "已结算", m.completed],
       ["匹配率", rate(m.matched, m.total)],
-      ["平均配送", m.averageMinutes + " 分钟"],
+      ["平均完成用时", m.averageMinutes + " 分钟"],
       ["超时段数", m.late],
       ["异常申报", m.disputes],
       ["无人收餐申报", m.absent],
       ["取错 / 送反申报", m.wrong],
       ["暂存段数", m.stored],
-      [trial ? "已确认应付跑腿费" : "已付跑腿费", trial ? "¥" + money(m.laborPaid) : m.laborPaid + " 分"],
+      [trial ? "已完成任务报价合计" : "已付跑腿费", trial ? "¥" + money(m.completedQuotes) : m.laborPaid + " 分"],
       ["重复下单者", m.repeatPublishers],
     ];
     return `<section class="page"><div class="eyebrow">${A.real ? "服务器记录 · 人工审核" : "本地模拟 · 人工核实流程"}</div><h2>试点管理</h2><p class="muted">统计按任务段计算，两步接力计两段。${A.real ? "审核身份由服务器授权，操作和证据接收时间由服务器记录。" : "静态模式只验证审核流程。"}</p><div class="stats">${stats.map(([l, v]) => `<div><b>${v}</b><span>${l}</span></div>`).join("")}</div><h3 class="sub">待处理 ${cases.filter((c) => c.status === "open").length} 项</h3><div class="case-grid">${
@@ -673,17 +690,14 @@
       <p class="muted">新发布的任务按人民币报价，由双方直接加微信联系和付款，网站不代收费用。</p>
       <h3>发布任务</h3>
       <p>选择需要的帮助、填写跑腿费，再在任务说明中写清配送范围、联系方式和取餐信息，也可以上传图片。请勿使用 wxid 开头的微信号。说明和图片接单后可见。</p>
-      ${trial ? "<h3>微信联系与付款</h3><p>发布者在任务说明或图片中留下联系方式，接单者接单后查看并联系对方。收餐后通过微信付款，接单者核实到账后确认。网站中的付款状态仅为双方记录。</p>" : ""}
-      <h3>接单与送达</h3>
-      <p>取餐时核对商家、袋数和取餐码。送达后，由收餐人或指定代收人确认完成。送上楼仅限符合门禁要求的同楼同层同学接单。</p>
-      <h3>两步接力</h3>
-      <p>两位同学接齐后再取餐，按约定地点交接。下一位确认收到后，上一段完成。${trial ? "发布者分别向两位接单者付款。" : ""}</p>
+      <h3>接单后加微信</h3>
+      <p>接单后查看任务说明和图片，按其中的联系方式添加发布者微信。取餐、送达、交接和付款都由双方在微信沟通。</p>
+      <h3>确认收货</h3>
+      <p>发布者收到本单物品后，在订单详情点击“确认收货”，任务即完成。接单者无需提交取餐核验、配送状态、交付照片或付款确认。</p>
       <h3>食堂代买</h3>
-      <p>${trial ? "先约定餐费预付或垫付方式，再按实际凭证支付。预算只是金额上限，网站不会冻结或退回费用。" : "餐费按实际凭证结算，多余预算退回。"}超出预算时，先联系下单人追加。</p>
-      <h3>无人接餐</h3>
-      <p>先联系对方，按订单约定等待。只有事先同意且宿舍允许，才可暂存；仍需收餐人确认领取。</p>
+      <p>餐品、餐费和跑腿费的支付方式，请双方在微信中约定。</p>
       <h3>遇到问题</h3>
-      <p>在订单内申报异常，相关结算会暂停等待处理。对处理结果有异议，可到“我的”提交申诉。</p>
+      <p>先通过微信联系对方，需要反馈时可到“我的”提交说明。</p>
     </section>`;
 
   function signature() {
@@ -827,13 +841,13 @@
     refresh: async () => { await S.refresh?.(); },
     accept: async () => {
       await S.accept(taskId());
-      toast("已接单，请按订单步骤履约");
+      toast(contactOnly(S.task(taskId())) ? "已接单，请按任务说明加微信联系发布者" : "已接单，请按订单步骤履约");
     },
     downstairs: async () => { if (confirm("改送楼下当面领取？跑腿费保持原约定。")) await S.downstairs(taskId()); },
     cancel: async () => {
       if (
         confirm(
-          offline(S.task(taskId())) ? "取消尚未履约的任务？接力未开始时两段一并取消；已在微信付款的费用请联系对方退回。" : "尚未履约的任务将取消并退回锁定积分；接力尚未开始时两段一并取消。确定吗？",
+          contactOnly(S.task(taskId())) ? "确定取消这笔任务？" : offline(S.task(taskId())) ? "取消尚未履约的任务？接力未开始时两段一并取消；已在微信付款的费用请联系对方退回。" : "尚未履约的任务将取消并退回锁定积分；接力尚未开始时两段一并取消。确定吗？",
         )
       ) {
         await S.cancel(taskId());
@@ -881,6 +895,13 @@
       }
     },
     confirm: async () => {
+      if (contactOnly(S.task(taskId()))) {
+        if (confirm("确认已经收到本单物品？确认后任务结束。")) {
+          await S.confirm(taskId());
+          toast("已确认收货，任务已完成");
+        }
+        return;
+      }
       if (confirm(offline(S.task(taskId())) ? "请确认你已实际收到餐品。确认后记录应付费用，仍需在微信付款。" : "请确认你已实际收到本单餐品。确认后将结算该段积分。")) {
         await S.confirm(taskId());
         toast(offline(S.task(taskId())) ? "已确认收餐，请按本段费用通过微信付款" : "已确认交接并结算");

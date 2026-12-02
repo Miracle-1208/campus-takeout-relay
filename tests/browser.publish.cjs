@@ -152,7 +152,7 @@ const output = path.join(root, ".test-output", "simple-publish");
     await desktop.locator(`.task[href="#/task/${id}"]`).getByText(/37楼 · 6楼/).waitFor();
     await snap(desktop, "hall-destination-desktop.png");
     await runner.goto(url);
-    await runner.getByRole("button", { name: "接下这一段", exact: true }).click();
+    await runner.getByRole("button", { name: "接单", exact: true }).click();
     await runner.locator(".task-description").waitFor();
     assert.equal(await runner.locator(".task-description").innerText(), text);
     assert.equal(await runner.locator(".task-attachments img").count(), 2);
@@ -165,20 +165,30 @@ const output = path.join(root, ".test-output", "simple-publish");
     assert.ok(await runner.locator(".task-attachments img").evaluateAll(els => els.every(e => e.complete && e.naturalWidth > 0)));
     assert.match(await runner.locator(".detail-title h2").innerText(), /37楼 · 6楼/);
 
-    const pickup = runner.locator('form[data-form="pickup"]');
-    for (const name of ["merchantChecked", "bagsChecked", "orderChecked"]) await pickup.locator(`[name="${name}"]`).check();
-    await pickup.getByRole("button", { name: "核验完成，已取餐" }).click();
-    await runner.getByRole("button", { name: "开始配送", exact: true }).click();
-    await runner.getByRole("button", { name: "已到达，开始等待交接", exact: true }).click();
-    await runner.getByRole("button", { name: "拍摄交付凭证", exact: true }).click();
-    await runner.locator('dialog input[type="file"]').setInputFiles(sample);
-    await pub.getByRole("button", { name: "我已收到餐，确认完成", exact: true }).click();
-    await pub.getByRole("button", { name: "我已在微信付款", exact: true }).click();
-    await runner.getByRole("button", { name: "我已确认微信到账", exact: true }).click();
-    await pub.getByText(/已确认收款/).waitFor();
+    for (const page of [pub, runner]) {
+      await page.goto(url);
+      assert.equal(await page.locator('.detail form, .detail [data-act="start"], .detail [data-act="arrive"], .detail [data-act="deliver"], .detail [data-act="wechat-paid"], .detail [data-act="wechat-received"]').count(), 0);
+      assert.doesNotMatch(await page.locator(".detail").innerText(), /按单核验|开始配送|交付凭证|待微信付款|订单临时聊天|评价这次配送/);
+    }
+    assert.equal(await runner.locator(".detail button").count(), 0);
+    assert.equal(await pub.locator(".detail button").count(), 1);
+    await snap(runner, "contact-only-runner-mobile.png");
+    await snap(pub, "confirm-receipt-publisher-mobile.png");
+    await pub.setViewportSize({ width: 1280, height: 900 });
+    await noOverflow(pub);
+    await snap(pub, "confirm-receipt-publisher-desktop.png");
+    await pub.setViewportSize({ width: 390, height: 844 });
+    await pub.getByRole("button", { name: "确认收货", exact: true }).click();
+    await pub.getByText("发布者已确认收货，任务已完成。费用由双方在微信处理。", { exact: true }).waitFor();
+    await runner.locator(".tag.completed").waitFor();
     assert.equal(await runner.locator(".task-description").count(), 0);
     assert.equal(await runner.locator(".task-attachments img").count(), 0);
-    assert.equal(await pub.evaluate(id => Store.task(id).payment.amount, id), 235);
+    assert.equal(await pub.evaluate(id => Store.task(id).payment, id), undefined);
+    assert.equal(await runner.locator(".detail button").count(), 0);
+    await stop(); await start();
+    await pub.reload(); await runner.reload();
+    await pub.locator(".tag.completed").waitFor();
+    await runner.locator(".tag.completed").waitFor();
 
     // Both one-medium paths work without concealed required fields.
     f = await form(pub, "canteen_buy");
@@ -252,7 +262,7 @@ const output = path.join(root, ".test-output", "simple-publish");
     assert.equal(await runner.evaluate(() => window.badDestination), undefined);
     await noOverflow(runner);
     assert.deepEqual(errors, []);
-    console.log("PASS publish: free-text buildings, floor/custom locations, hall/home/detail display, destination search and persistence, phone/desktop layouts, image privacy, delivery and offline payment.");
+    console.log("PASS publish: destination and image publishing, phone/desktop contact-only flow, publisher receipt confirmation, restart persistence and private information revocation.");
     console.log(output);
   } catch (error) {
     if (browser) for (const [i, context] of browser.contexts().entries()) {

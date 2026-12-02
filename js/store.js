@@ -19,6 +19,8 @@
   const REMEMBERED_SESSION = "ctr_demo_login_v1", LOGIN_DAYS = 30;
   const trial = C.TRANSACTION_MODE === "wechat";
   const offline = (t) => t.paymentMode === "wechat";
+  const contactOnly = (t) => !!t?.simple && offline(t);
+  const receiptStates = new Set(["accepted", "picked_up", "delivering", "arrived", "delivered", "stored", "negotiating"]);
   const visibleTask = (t) => !!t && (!trial || offline(t));
   const visibleRecord = (r) => !trial || !r.taskId || visibleTask(db.tasks[r.taskId]);
   function userView(u) {
@@ -49,7 +51,7 @@
     if (required && !id && !qr) fail("请填写自己的微信号或上传微信收款码，至少一项");
     return { wechatId: id, wechatQr: qr };
   }
-  const paymentOpen = (t) => offline(t) && t.payment?.status === "pending" && !!t.settlement;
+  const paymentOpen = (t) => offline(t) && !contactOnly(t) && t.payment?.status === "pending" && !!t.settlement;
   const CLOSED = new Set(["completed", "cancelled"]);
   const blank = () => ({
     version: 2,
@@ -371,7 +373,9 @@
     v.isRunner = isRunner;
     v.isParty = !!party(t, u);
     v.isRecipient = isRecipient;
-    v.canConfirm = live(t) && u?.id === confirmer(t);
+    v.canConfirm = contactOnly(t)
+      ? !!t.runnerId && receiptStates.has(t.status) && isPub
+      : live(t) && u?.id === confirmer(t);
     v.canAcceptReason = canTake(t, u);
     v.late = late(t);
     v.publisherName = db.users[t.publisherId]?.nickname || "同学";
@@ -381,6 +385,14 @@
     v.reviews = db.reviews
       .filter((r) => r.taskId === t.id)
       .map((r) => ({ ...r, name: db.users[r.from]?.nickname || "同学" }));
+    if (contactOnly(t)) {
+      // Old payment/evidence records stay in storage, but no longer drive this flow.
+      delete v.payment;
+      delete v.settlement;
+      delete v.negotiation;
+      v.late = false;
+      v.deadline = null;
+    }
     return v;
   }
   function photo(value) {
@@ -874,6 +886,13 @@
     });
   }
   function settle(t, labor, meal, outcome = "completed") {
+    if (contactOnly(t)) {
+      t.status = outcome;
+      t.closedAt = now();
+      t.negotiation = null;
+      event(t, outcome === "completed" ? "任务已完成，费用由双方在微信处理" : "任务已结束，费用由双方在微信处理", current()?.id);
+      return;
+    }
     if (offline(t)) {
       t.payment = { status: labor + meal > 0 ? "pending" : "not_required", amount: labor + meal,
         payerMarkedAt: null, payeeConfirmedAt: null };
@@ -902,6 +921,17 @@
     return change(() => {
       const u = auth(),
         t = get(id);
+      if (contactOnly(t)) {
+        if (u.id !== t.publisherId) fail("仅发布者可以确认收货");
+        if (t.status === "completed") return projection(t, u);
+        if (!t.runnerId || !receiptStates.has(t.status)) fail("当前任务不能确认收货");
+        t.status = "completed";
+        t.closedAt = now();
+        t.receivedAt = now();
+        t.negotiation = null;
+        event(t, "发布者已确认收货，任务完成", u.id);
+        return projection(t, u);
+      }
       if (u.id !== confirmer(t)) fail("请由本段实际收餐人确认");
       if (!["delivered", "stored"].includes(t.status))
         fail("尚未提供交付凭证，照片不能代替确认收餐");
@@ -1325,7 +1355,7 @@
       cases = Object.values(db.cases).filter(visibleRecord),
       done = tasks.filter((t) => t.status === "completed"),
       picked = tasks.filter((t) => t.runnerId),
-      arrived = done.filter((t) => t.arrivedAt && t.acceptedAt);
+      arrived = done.filter((t) => (contactOnly(t) ? t.closedAt : t.arrivedAt) && t.acceptedAt);
     const count = {};
     done.forEach((t) => {
       count[t.publisherId] = (count[t.publisherId] || 0) + 1;
@@ -1345,16 +1375,17 @@
         ? Math.round(
             arrived.reduce(
               (s, t) =>
-                s + (t.arrivedAt - (t.simple ? t.acceptedAt : t.deadline - t.limitMin * 60000)) / 60000,
+                s + ((contactOnly(t) ? t.closedAt : t.arrivedAt) - (t.simple ? t.acceptedAt : t.deadline - t.limitMin * 60000)) / 60000,
               0,
             ) / arrived.length,
           )
         : 0,
       laborPaid: tasks.filter(t => offline(t) === trial).reduce((s, t) => s + (t.settlement?.labor || 0), 0),
+      completedQuotes: done.filter(offline).reduce((s, t) => s + t.reward, 0),
       repeatPublishers: Object.values(count).filter((n) => n > 1).length,
     };
   }
-  return {
+  const store = {
     KEY,
     me: () => {
       load();
@@ -1486,7 +1517,7 @@
             t.status === "completed",
         )
         .slice(-30)
-        .map((t) => t.settlement.labor)
+        .map((t) => contactOnly(t) ? t.reward : t.settlement.labor)
         .sort((a, b) => a - b);
       return values.length
         ? {
@@ -1539,4 +1570,14 @@
       return db.revision;
     },
   };
+  for (const action of ["pickup", "startDelivery", "notifyArrival", "arrive", "deliver", "increaseBudget",
+    "propose", "acceptProposal", "resumeNegotiation", "markWechatPaid", "confirmWechatReceived", "sendMessage", "review"]) {
+    const detailedAction = store[action];
+    store[action] = (...args) => {
+      load();
+      if (contactOnly(db.tasks[args[0]])) fail("此任务已简化，请刷新页面；通过微信联系，收到后由发布者确认收货");
+      return detailedAction(...args);
+    };
+  }
+  return store;
 });
