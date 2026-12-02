@@ -5,6 +5,9 @@
     real = window.CONFIG.AUTH_MODE !== "demo";
   let verifiedEmail = "",
     expiresAt = 0,
+    hasPassword = false,
+    username = "",
+    canResetPassword = false,
     ready = !real;
   async function request(path, body) {
     let response;
@@ -19,16 +22,16 @@
         signal: AbortSignal.timeout(30000),
       });
     } catch {
-      throw new Error("无法连接邮件验证服务，请稍后再试");
+      throw new Error("无法连接登录服务，请稍后再试");
     }
     let result;
     try {
       result = await response.json();
     } catch {
-      throw new Error("邮件验证服务响应异常，请稍后再试");
+      throw new Error("登录服务响应异常，请稍后再试");
     }
     if (!response.ok) {
-      const error = new Error(result.message || "邮件验证失败");
+      const error = new Error(result.message || "登录验证失败");
       error.status = response.status;
       error.retryAfter = Number(response.headers.get("Retry-After")) || 0;
       throw error;
@@ -38,11 +41,17 @@
   async function useSession(result) {
     verifiedEmail = result.user.email;
     expiresAt = result.expiresAt;
+    hasPassword = Boolean(result.hasPassword);
+    username = result.username || "";
+    canResetPassword = Boolean(result.canResetPassword);
     await S.refresh();
-    return { user: S.me(), isNew: result.isNew || false };
+    return { user: S.me(), isNew: result.isNew || false, hasPassword, canResetPassword, username };
   }
   window.Auth = {
     real,
+    get hasPassword() { return hasPassword; },
+    get username() { return username; },
+    get canResetPassword() { return canResetPassword; },
     get ready() {
       return ready;
     },
@@ -58,6 +67,8 @@
       } catch (error) {
         verifiedEmail = "";
         expiresAt = 0;
+        hasPassword = canResetPassword = false;
+        username = "";
         S.logout();
         if (error.status !== 401) throw error;
       } finally {
@@ -73,10 +84,18 @@
       if (!real) return S.login(email, code, invite);
       return useSession(await request("verify", { email, code, invite }));
     },
+    async passwordLogin(account, password) {
+      return useSession(await request("password-login", { account, password }));
+    },
+    async setPassword(password, currentPassword, username) {
+      return useSession(await request("password", { password, currentPassword, username }));
+    },
     async logout() {
       if (real) await request("logout", {});
       verifiedEmail = "";
       expiresAt = 0;
+      hasPassword = canResetPassword = false;
+      username = "";
       S.logout();
     },
   };

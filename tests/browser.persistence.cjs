@@ -34,12 +34,14 @@ const root = path.join(__dirname, "..");
     page.on("dialog", (dialog) => dialog.accept());
   }
   async function login(page, email, nickname) {
-    await page.goto(origin + "/#/login");
+    await page.goto(origin + "/#/login/code");
     await page.getByLabel("校园邮箱", { exact: true }).fill(email);
     await page.getByRole("button", { name: "获取验证码", exact: true }).click();
     await page.getByText("验证码邮件已提交发送，请查看收件箱或垃圾邮件", { exact: true }).waitFor();
     await page.getByLabel("验证码", { exact: true }).fill(sent.get(email));
     await page.getByRole("button", { name: "登录 / 注册", exact: true }).click();
+    await page.waitForURL(/#\/password$/);
+    await page.getByRole("link", { name: "稍后设置，先完善资料", exact: true }).click();
     await page.waitForURL(/#\/me$/);
     const profile = page.locator('form[data-form="profile"]');
     await profile.locator('[name="nickname"]').fill(nickname);
@@ -89,13 +91,15 @@ const root = path.join(__dirname, "..");
     const fresh = await browser.newContext();
     const page = await fresh.newPage();
     // A new device signs in via a new email code and receives the same server account.
-    await page.goto(origin + "/#/login");
+    await page.goto(origin + "/#/login/code");
     await page.getByLabel("校园邮箱", { exact: true }).fill("publisher@pku.edu.cn");
     await page.getByRole("button", { name: "获取验证码", exact: true }).click();
     await page.getByText("验证码邮件已提交发送，请查看收件箱或垃圾邮件", { exact: true }).waitFor();
     await page.getByLabel("验证码", { exact: true }).fill(sent.get("publisher@pku.edu.cn"));
     await page.getByRole("button", { name: "登录 / 注册", exact: true }).click();
-    await page.waitForURL(/#\/tasks$/);
+    await page.waitForURL(/#\/password$/);
+    await page.getByRole("link", { name: "稍后设置，先完善资料", exact: true }).click();
+    await page.waitForURL(/#\/me$/);
     assert.equal(await page.evaluate(() => Store.me().id), before.id);
     assert.equal(await page.evaluate(() => Store.wallet().available), before.balance);
     assert.equal(await page.evaluate(() => localStorage.length), 0);
@@ -105,6 +109,9 @@ const root = path.join(__dirname, "..");
     await a.setOffline(true);
     await pub.getByRole("button", { name: "保存资料" }).click();
     await pub.getByText("网络连接中断，请恢复连接后刷新；记录保存在服务器", { exact: true }).waitFor();
+    // The polling error can appear before the write's retry finishes. Keep the network
+    // offline until the submit handler has also finished rejecting the failed write.
+    await pub.waitForFunction(() => !document.querySelector('form[data-form="profile"] button').disabled);
     assert.equal(await pub.locator('form[data-form="profile"] [name="nickname"]').inputValue(), "尚未保存的昵称");
     await a.setOffline(false);
     await pub.reload();
