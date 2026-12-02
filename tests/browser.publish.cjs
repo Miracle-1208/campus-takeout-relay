@@ -139,7 +139,7 @@ const output = path.join(root, ".test-output", "simple-publish");
     assert.equal(await pub.locator(".task-description").innerText(), text);
     assert.equal(await pub.evaluate(() => window.bad), undefined);
     assert.equal(await pub.locator(".task-attachments img").count(), 2);
-    assert.equal(await pub.evaluate(() => Store.wallet().locked), 0);
+    assert.equal(await pub.evaluate(() => Store.wallet()), null);
     assert.deepEqual(await pub.evaluate(() => Store.ledger()), originalLedger);
     assert.match(await pub.locator(".detail-title h2").innerText(), /37楼 · 6楼/);
 

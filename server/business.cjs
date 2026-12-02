@@ -87,6 +87,8 @@ function createBusinessService({ database, adminEmails = [], clock = Date.now, t
         throw new AuthError(400, "REQUEST_ID_REQUIRED", "请刷新页面后重新操作");
       return run(email, true, (S) => {
         requireUser(S);
+        if (config.TRANSACTION_MODE === "wechat" && ["recharge", "withdraw", "refundTopup"].includes(action))
+          throw new AuthError(409, "FEATURE_DISABLED", "当前版本不支持此操作，请通过微信与对方联系");
         if (action === "resolveCase" && S.me().role !== "admin")
           throw new AuthError(403, "FORBIDDEN", "仅管理员可以审核");
         const fingerprint = createHash("sha256").update(JSON.stringify({ action, args })).digest("hex");

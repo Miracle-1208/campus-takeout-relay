@@ -19,6 +19,14 @@
   const REMEMBERED_SESSION = "ctr_demo_login_v1", LOGIN_DAYS = 30;
   const trial = C.TRANSACTION_MODE === "wechat";
   const offline = (t) => t.paymentMode === "wechat";
+  const visibleTask = (t) => !!t && (!trial || offline(t));
+  const visibleRecord = (r) => !trial || !r.taskId || visibleTask(db.tasks[r.taskId]);
+  function userView(u) {
+    const view = copy(u);
+    if (trial && view) for (const key of ["topup", "earnings", "bonus", "inviteCode", "invitedCount", "invitedBy"])
+      delete view[key];
+    return view;
+  }
   const money = (cents) => (cents / 100).toFixed(2);
   function yuan(value, min, max, label) {
     const text = String(value ?? "").trim();
@@ -86,6 +94,7 @@
     if (db.version !== 2 || !db.tasks || !db.users) fail("测试数据版本不匹配");
     let expired = false;
     for (const t of Object.values(db.tasks)) {
+      if (!visibleTask(t)) continue;
       if (
         C.RETENTION_DAYS > 0 &&
         !t.purged &&
@@ -167,6 +176,7 @@
   function get(id) {
     const t = db.tasks[id];
     if (!t) fail("任务不存在");
+    if (!visibleTask(t)) fail("此历史任务暂不开放操作");
     return t;
   }
   const live = (t) => !CLOSED.has(t.status);
@@ -230,6 +240,7 @@
     });
   }
   function credit(u, bucket, amount, note, t) {
+    if (trial) fail("当前版本不支持此操作，请通过微信与对方联系");
     if (amount) {
       u[bucket] += amount;
       entry(u, bucket, amount, note, t);
@@ -271,7 +282,7 @@
     Object.assign(p, { topup: 0, earnings: 0, bonus: 0 });
   }
   function activeCount(id) {
-    return Object.values(db.tasks).filter((t) => t.runnerId === id && live(t))
+    return Object.values(db.tasks).filter((t) => visibleTask(t) && t.runnerId === id && live(t))
       .length;
   }
   function late(t) {
@@ -350,6 +361,7 @@
         v.photos = { delivery: t.photos.delivery, storage: t.photos.storage };
       }
     }
+    if (trial) delete v.escrow;
     if (listing || !(party(t, u) || isAdmin)) {
       delete v.timeline;
       delete v.escrow;
@@ -399,7 +411,7 @@
       topup: 0,
       earnings: 0,
       bonus: 0,
-      inviteCode: uid("").slice(-6).toUpperCase(),
+      inviteCode: trial ? null : uid("").slice(-6).toUpperCase(),
       invitedCount: 0,
       invitedBy: null,
       banned: false,
@@ -459,14 +471,14 @@
         const inviter = Object.values(db.users).find(
           (x) => x.id !== u.id && x.inviteCode === clean(invite).toUpperCase(),
         );
-        if (inviter) {
+        if (!trial && inviter) {
           u.invitedBy = inviter.id;
           inviter.invitedCount++;
           if (!trial && inviter.invitedCount % C.INVITE_BATCH === 0)
             credit(inviter, "bonus", C.INVITE_REWARD, "邀请活动测试赠分");
         }
       }
-      return { user: u, isNew };
+      return { user: userView(u), isNew };
     });
     rememberLogin(result.user.id);
     return result;
@@ -485,11 +497,11 @@
       u.gender = u.building === "35楼" ? f.gender : "";
       u.accessConfirmed = yes(f.accessConfirmed);
       if (trial) Object.assign(u, wechatInfo(f, u, false));
-      return u;
+      return userView(u);
     });
   }
   function recharge(yuan) {
-    if (trial) fail("试用版通过微信自行付款，无需充值积分");
+    if (trial) fail("当前版本不支持此操作，请通过微信与对方联系");
     return change(() => {
       if (!C.DEMO_MODE) fail("真实支付尚未开放");
       const u = auth(),
@@ -499,7 +511,7 @@
     });
   }
   function withdraw(points) {
-    if (trial) fail("试用版没有平台余额或提现，请查看微信收款记录");
+    if (trial) fail("当前版本不支持此操作，请通过微信与对方联系");
     return change(() => {
       if (!C.DEMO_MODE) fail("真实支付尚未开放");
       const u = auth(),
@@ -511,7 +523,7 @@
     });
   }
   function refundTopup(points) {
-    if (trial) fail("试用版退款由双方在微信中处理");
+    if (trial) fail("当前版本不支持此操作，请通过微信与对方联系");
     return change(() => {
       if (!C.DEMO_MODE) fail("真实支付尚未开放");
       const u = auth(),
@@ -1129,6 +1141,7 @@
       const a = admin(),
         c = db.cases[id];
       if (!c || c.status !== "open") fail("审核记录不存在或已处理");
+      if (!visibleRecord(c)) fail("此历史记录暂不开放操作");
       const resolution = clean(f.resolution, 800);
       if (!resolution) fail("请记录核实依据和处理说明");
       c.resolution = resolution;
@@ -1308,7 +1321,8 @@
   function metrics() {
     load();
     admin();
-    const tasks = Object.values(db.tasks),
+    const tasks = Object.values(db.tasks).filter(visibleTask),
+      cases = Object.values(db.cases).filter(visibleRecord),
       done = tasks.filter((t) => t.status === "completed"),
       picked = tasks.filter((t) => t.runnerId),
       arrived = done.filter((t) => t.arrivedAt && t.acceptedAt);
@@ -1320,13 +1334,13 @@
       total: tasks.length,
       completed: done.length,
       matched: picked.length,
-      disputes: Object.values(db.cases).filter((c) => c.type === "order")
+      disputes: cases.filter((c) => c.type === "order")
         .length,
       late: tasks.filter(late).length,
       stored: tasks.filter((t) => t.photos.storage || t.status === "stored")
         .length,
-      absent: Object.values(db.cases).filter((c) => c.kind === "absent").length,
-      wrong: Object.values(db.cases).filter((c) => c.kind === "wrong").length,
+      absent: cases.filter((c) => c.kind === "absent").length,
+      wrong: cases.filter((c) => c.kind === "wrong").length,
       averageMinutes: arrived.length
         ? Math.round(
             arrived.reduce(
@@ -1344,13 +1358,14 @@
     KEY,
     me: () => {
       load();
-      return copy(current());
+      return userView(current());
     },
-    total: spendable,
-    spendable,
+    total: (u) => trial ? 0 : spendable(u),
+    spendable: (u) => trial ? 0 : spendable(u),
     wallet: () => {
       load();
       const u = auth();
+      if (trial) return null;
       return {
         topup: u.topup,
         earnings: u.earnings,
@@ -1409,37 +1424,39 @@
     task: (id) => {
       load();
       const t = db.tasks[id];
-      return t ? projection(t, current()) : null;
+      return visibleTask(t) ? projection(t, current()) : null;
     },
     listTasks: () => {
       load();
       return Object.values(db.tasks)
+        .filter(visibleTask)
         .sort((a, b) => b.createdAt - a.createdAt)
         .map((t) => projection(t, current(), true));
     },
     ledger: () => {
       load();
       const u = auth();
-      return copy(db.ledger.filter((l) => l.userId === u.id));
+      return trial ? [] : copy(db.ledger.filter((l) => l.userId === u.id));
     },
     notices: () => {
       load();
       const u = current();
       return copy(
-        u ? db.notices.filter((n) => n.userId === u.id).slice(0, 60) : [],
+        u ? db.notices.filter((n) => n.userId === u.id && visibleRecord(n)).slice(0, 60) : [],
       );
     },
     readNotices: () =>
       change(() => {
         const u = auth();
         db.notices
-          .filter((n) => n.userId === u.id)
+          .filter((n) => n.userId === u.id && visibleRecord(n))
           .forEach((n) => (n.read = true));
       }),
     cases: () => {
       load();
       const u = auth();
       return Object.values(db.cases)
+        .filter(visibleRecord)
         .filter(
           (c) =>
             u.role === "admin" ||
@@ -1502,10 +1519,10 @@
       const u = auth();
       return JSON.stringify(
         {
-          user: copy(u),
-          ledger: db.ledger.filter((l) => l.userId === u.id),
+          user: userView(u),
+          ...(trial ? {} : { ledger: db.ledger.filter((l) => l.userId === u.id) }),
           tasks: Object.values(db.tasks)
-            .filter((t) => party(t, u))
+            .filter((t) => visibleTask(t) && party(t, u))
             .map((t) => projection(t, u)),
         },
         null,

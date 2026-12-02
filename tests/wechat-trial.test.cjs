@@ -41,15 +41,15 @@ function fixture(t, transactionMode = "wechat") {
 
 test("试用注册不赠分；零余额按人民币发单，充值提现接口不可用", t => {
   const f = fixture(t);
-  assert.equal(f.view(pub).wallet.available, 0);
+  assert.equal(f.view(pub).wallet, null);
   assert.deepEqual(f.view(pub).ledger, []);
   for (const action of ["recharge", "withdraw", "refundTopup"])
-    assert.throws(() => f.act(pub, action, 10), /试用版/);
+    assert.throws(() => f.act(pub, action, 10), /当前版本不支持/);
   const order = f.publish({ paymentMode: "points" });
   const task = f.view(pub, order.id).detail;
   assert.equal(task.paymentMode, "wechat");
   assert.equal(task.reward, 235);
-  assert.equal(f.view(pub).wallet.locked, 0);
+  assert.equal(f.view(pub).wallet, null);
   assert.deepEqual(f.view(pub).ledger, []);
   assert.equal(task.payment, undefined);
 });
@@ -142,7 +142,7 @@ test("收餐与付款分离：双方权限、重试幂等、收款后撤销联�
   assert.throws(() => f.act(runner, "sendMessage", order.id, "closed"));
   for (const email of [pub, runner]) {
     assert.deepEqual(f.view(email).ledger, []);
-    assert.equal(f.view(email).wallet.available, 0);
+    assert.equal(f.view(email).wallet, null);
   }
 });
 
@@ -157,7 +157,7 @@ test("食堂预算、追加与实际费用均精确到分，不冻结或自动�
   const task = f.view(pub, order.id).detail;
   assert.equal(task.payment.amount, 2034);
   assert.equal(task.settlement.refund, 0);
-  assert.equal(f.view(pub).wallet.locked, 0);
+  assert.equal(f.view(pub).wallet, null);
   assert.deepEqual(f.view(pub).ledger, []);
 });
 
@@ -193,19 +193,81 @@ test("超时协商与人工核实只记录应付费用，零元方案无需付�
   assert.deepEqual(f.view(runner, another.id).detail.wechat, {});
 });
 
-test("切换试用模式保留历史积分单原单位与余额，新单不引用历史报价或扣积分", t => {
+test("非积分版封存旧订单、通知和审核，禁用旧操作；新任务不占用旧单名额，原数据可恢复", t => {
   const f = fixture(t, "points");
-  f.act(pub, "recharge", 100);
+  const requestId = randomUUID();
+  f.business.execute(pub, "recharge", [100], requestId);
   const old = f.publish({ reward: 20 });
-  const before = f.view(pub).wallet.available;
+  f.accept(old.id); f.deliver(old.id);
+  const open = f.publish({ reward: 20 });
+  const disputed = f.publish({ reward: 20 });
+  f.accept(disputed.id);
+  const complaint = f.act(pub, "dispute", disputed.id, { kind: "wrong", detail: "旧单争议" });
+  const before = f.database.readState();
   f.restart("wechat");
-  assert.equal(f.view(pub, old.id).detail.paymentMode, "points");
-  f.accept(old.id); f.deliver(old.id); f.act(pub, "confirm", old.id);
-  assert.equal(f.view(runner).wallet.earnings, 20);
+  for (const email of [pub, runner, admin, outsider]) {
+    const view = f.view(email, old.id);
+    assert.equal(view.detail, null);
+    assert.deepEqual(view.tasks, []);
+    assert.deepEqual(view.cases, []);
+    assert.deepEqual(view.notices, []);
+    assert.deepEqual(view.messages, []);
+    assert.equal(view.wallet, null);
+    assert.deepEqual(view.ledger, []);
+    for (const key of ["topup", "earnings", "bonus", "inviteCode", "invitedCount", "invitedBy"])
+      assert.equal(Object.hasOwn(view.user, key), false);
+    const exported = JSON.parse(f.business.exportMine(email));
+    assert.equal(Object.hasOwn(exported, "ledger"), false);
+    assert.deepEqual(exported.tasks, []);
+  }
+  assert.equal(f.view(admin).metrics.total, 0);
+  assert.equal(f.view(admin).metrics.disputes, 0);
+  assert.equal(f.view(admin).metrics.laborPaid, 0);
+  assert.throws(() => f.business.execute(pub, "recharge", [100], requestId), /当前版本不支持/);
+  for (const [email, action, ...args] of [
+    [pub, "confirm", old.id], [pub, "cancel", open.id], [runner, "accept", open.id],
+    [pub, "sendMessage", old.id, "旧单消息"], [pub, "report", old.id, "旧单举报"],
+    [admin, "resolveCase", complaint.id, { action: "resume", resolution: "恢复旧单" }],
+  ]) assert.throws(() => f.act(email, action, ...args), /历史.*暂不开放/);
+  f.act(pub, "readNotices");
   assert.equal(f.view(pub).quotes["takeout:2"], null);
   const fresh = f.publish();
+  f.accept(fresh.id);
   assert.equal(f.view(pub, fresh.id).detail.reward, 235);
-  assert.equal(f.view(pub).wallet.available, before);
+  assert.equal(f.view(pub, fresh.id).detail.escrow, undefined);
+  assert.equal(f.view(admin).metrics.total, 1);
+  assert.deepEqual(JSON.parse(f.business.exportMine(pub)).tasks.map(t => t.id), [fresh.id]);
+  const after = f.database.readState();
+  for (const task of [old, open, disputed]) assert.deepEqual(after.tasks[task.id], before.tasks[task.id]);
+  assert.deepEqual(after.ledger, before.ledger);
+  assert.deepEqual(after.cases, before.cases);
+  for (const notice of before.notices) assert.deepEqual(after.notices.find(n => n.id === notice.id), notice);
+  for (const u of Object.values(before.users))
+    for (const key of ["topup", "earnings", "bonus"]) assert.equal(after.users[u.id][key], u[key]);
+  f.restart("points");
+  assert.equal(f.view(pub, old.id).detail.paymentMode, "points");
+  f.act(pub, "confirm", old.id);
+  assert.equal(f.view(runner).wallet.earnings, 20);
+  f.act(pub, "cancel", open.id);
+});
+
+test("默认启动非积分版，旧邀请码不计数或赠分，登录和导出不返回账户积分字段", t => {
+  const f = fixture(t, "points");
+  const inviter = f.view(pub).user;
+  const business = createBusinessService({ database: f.database });
+  assert.equal(business.transactionMode, "wechat");
+  for (let i = 0; i < 5; i++) {
+    const email = `new${i}@pku.edu.cn`;
+    const result = business.register(email, inviter.inviteCode);
+    assert.equal(result.user.bonus, undefined);
+    assert.equal(result.user.inviteCode, undefined);
+    assert.equal(JSON.parse(business.exportMine(email)).user.topup, undefined);
+    const saved = f.database.readState().users[result.user.id];
+    assert.equal(saved.bonus, 0);
+    assert.equal(saved.invitedBy, null);
+  }
+  assert.equal(f.view(pub).user.invitedCount, inviter.invitedCount);
+  assert.equal(f.view(pub).user.bonus, inviter.bonus);
 });
 
 test("简化发布各类服务填写目的地、说明和元报价，不要求资料或微信表单，不扣积分", t => {
